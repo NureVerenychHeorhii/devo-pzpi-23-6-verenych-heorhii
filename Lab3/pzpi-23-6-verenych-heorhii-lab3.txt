@@ -1,0 +1,363 @@
+                  Харківський національний університет радіоелектроніки
+                               Факультет комп’ютерних наук
+                               Кафедра програмної інженерії
+
+                                           ЗВІТ
+                                до лабораторної роботи № 3
+                             з дисципліни «Технології DevOps»
+   на тему: «Створення власного Docker образу з веб сервером Apache2 із образу Alpine»
+
+Виконав: ст. гр. ПЗПІ-23-6 Веренич Георгій
+Перевірив: ст. викладач кафедри ПІ Сокорчук Ігор Петрович
+
+                                       Харків 2026
+
+1 ІСТОРІЯ ЗМІН
+
+Таблиця 1 – Історія змін звіту
+    № | Дата | Версія звіту | Опис змін та виправлень
+    1 | 26.12.2026 | 0.1 | Написано Dockerfile та сторінки, зібрано образ
+    2 | 26.12.2026 | 0.2 | Перевірено запуск, сторінку 404, журнали та монтування каталогу
+    3 | 26.12.2026 | 1.0 | Додано відповіді, висновки та програмний код
+
+2 МЕТА РОБОТИ
+
+Навчитися створювати власні образи Docker на основі мінімального дистрибутива Alpine Linux, встановлювати в них вебсервер Apache2, керувати контейнерами та зберігати журнали поза контейнером.
+
+3 КОРОТКІ ТЕОРЕТИЧНІ ВІДОМОСТІ
+
+Образ Docker складається з шарів лише для читання. Інструкції RUN та COPY додають новий шар із файлами, а ENV, EXPOSE і CMD змінюють тільки метадані. Контейнер є запущеним екземпляром образу з власним шаром для запису, який зникає разом із контейнером.
+Alpine Linux використовує бібліотеку musl, набір утиліт BusyBox і пакетний менеджер apk. Контейнер працює доти, доки працює його головний процес із PID 1.
+
+4 ПОРЯДОК ВИКОНАННЯ РОБОТИ
+
+4.1 Середовище та файли проєкту
+
+Роботу виконано на macOS, Docker Engine працює у віртуальній машині Colima. Каталог проєкту містить Dockerfile, головну сторінку та сторінку помилки 404. Повні тексти файлів наведено в додатку Б.
+
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-lab3$ ls -R
+    Dockerfile
+    public_html
+    
+    ./public_html:
+    404.html
+    index.html
+Рисунок 1 – Структура каталогу проєкту
+
+4.2 Dockerfile
+
+Таблиця 2 – Призначення інструкцій Dockerfile
+    Інструкція | Призначення
+    FROM alpine:3.25 | Базовий образ. Версію зафіксовано, щоб збірка була відтворюваною
+    LABEL | Відомості про автора образу
+    ENV SERVER_NAME | Значення для ServerName, його можна змінити під час запуску контейнера
+    RUN | Встановлення apache2, створення /run/apache2 та файлу site.conf в одному шарі
+    COPY | Копіювання сторінок у /var/www/localhost/htdocs
+    EXPOSE 80 | Документує порт, сама порт не відкриває
+    HEALTHCHECK | Кожні 30 с перевіряє, чи відповідає сервер
+    CMD | Запуск httpd на передньому плані
+
+Директива ServerTokens Prod приховує версію Apache в заголовку Server, а ErrorDocument задає власну сторінку помилки 404.
+
+4.3 Збирання образу
+
+Команда збирання:
+
+    docker build -t my-apache-alpine:v1 .
+
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-lab3$ docker build -t my-apache-alpine:v1 .
+    DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+                Install the buildx component to build images with BuildKit:
+                https://docs.docker.com/go/buildx/
+    
+    Sending build context to Docker daemon  7.168kB
+    Step 1/8 : FROM alpine:3.25
+     ---> deacde40308b
+    Step 2/8 : LABEL maintainer="Heorhii Verenych <heorhii.verenych@nure.ua>"
+     ---> Running in ce24edbc7855
+     ---> Removed intermediate container ce24edbc7855
+     ---> 9aa3fcfbeec6
+    Step 3/8 : ENV SERVER_NAME=localhost
+     ---> Running in 38deaf265ca1
+     ---> Removed intermediate container 38deaf265ca1
+     ---> 96d91c1068ab
+    Step 4/8 : RUN apk add --no-cache apache2 &&     mkdir -p /run/apache2 &&     printf 'ServerName ${SERVER_NAME}\nServerTokens Prod\nErrorDocument 404 /404.html\n' > /etc/apache2/conf.d/site.conf
+     ---> Running in ac1d33ab594c
+    (1/6) Installing libuuid (2.42.4-r3)
+    (2/6) Installing apr (1.7.6-r0)
+    (3/6) Installing libexpat (2.11.0-r0)
+    (4/6) Installing apr-util (1.6.5-r0)
+    (5/6) Installing pcre2 (10.49-r0)
+    (6/6) Installing apache2 (2.4.72-r0)
+      Executing apache2-2.4.72-r0.pre-install
+    Executing busybox-1.38.0-r9.trigger
+    OK: 16.2 MiB in 22 packages
+     ---> Removed intermediate container ac1d33ab594c
+     ---> bb3e9bc0226e
+    Step 5/8 : COPY public_html/ /var/www/localhost/htdocs/
+     ---> 0371df291eef
+    Step 6/8 : EXPOSE 80
+     ---> Running in 6094851d48a2
+     ---> Removed intermediate container 6094851d48a2
+     ---> b5730626c622
+    Step 7/8 : HEALTHCHECK --interval=30s --timeout=3s CMD wget -q -O /dev/null http://127.0.0.1/ || exit 1
+     ---> Running in ee4714ce0856
+     ---> Removed intermediate container ee4714ce0856
+     ---> 3173d15d799a
+    Step 8/8 : CMD ["httpd", "-D", "FOREGROUND"]
+     ---> Running in 68788c3d40cd
+     ---> Removed intermediate container 68788c3d40cd
+     ---> e5af5544b63b
+    Successfully built e5af5544b63b
+    Successfully tagged my-apache-alpine:v1
+Рисунок 2 – Збирання образу
+
+Збирання завершилося успішно за вісім кроків. Попередження стосується вбудованого збирача: додаток buildx не встановлено, на результат це не впливає.
+
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-lab3$ docker pull -q httpd:latest
+    docker.io/library/httpd:latest
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-lab3$ docker images --format 'table {{.Repository}}\t{{.Tag}}\t{{.Size}}'
+    REPOSITORY         TAG       SIZE
+    my-apache-alpine   v1        23.9MB
+    httpd              latest    208MB
+    alpine             3.25      13.6MB
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-lab3$ docker history --format 'table {{.CreatedBy}}\t{{.Size}}' my-apache-alpine:v1
+    CREATED BY                                      SIZE
+    /bin/sh -c #(nop)  CMD ["httpd" "-D" "FOREGR…   0B
+    /bin/sh -c #(nop)  HEALTHCHECK &{Test:[CMD-S…   0B
+    /bin/sh -c #(nop)  EXPOSE 80                    0B
+    /bin/sh -c #(nop) COPY dir:5a5b1d9ad7e6167b3…   28.7kB
+    /bin/sh -c apk add --no-cache apache2 &&    …   8.82MB
+    /bin/sh -c #(nop)  ENV SERVER_NAME=localhost    0B
+    /bin/sh -c #(nop)  LABEL maintainer=Heorhii …   0B
+    CMD ["/bin/sh"]                                 0B
+    ADD alpine-minirootfs-3.25.1-aarch64.tar.gz …   9.31MB
+Рисунок 3 – Порівняння розмірів образів та шари створеного образу
+
+Створений образ займає 23,9 МБ, офіційний httpd 208 МБ, тобто приблизно у 8,7 раза більше. Історія показує, що пакет Apache додав 8,82 МБ, а сторінки сайту 28,7 КБ.
+
+4.4 Запуск контейнера
+
+Команда запуску:
+
+    docker run -d -p 8080:80 --name web_server my-apache-alpine:v1
+
+Ключ -d запускає контейнер у фоні, -p 8080:80 пов’язує порт 8080 комп’ютера з портом 80 контейнера.
+
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-lab3$ docker run -d -p 8080:80 --name web_server my-apache-alpine:v1
+    d3ae93981c9f55b62ae541e37a49e424f69a2621aa10718c0fb758531fe1ece0
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-lab3$ sleep 2
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-lab3$ docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}'
+    NAMES        IMAGE                 STATUS                            PORTS
+    web_server   my-apache-alpine:v1   Up 2 seconds (health: starting)   0.0.0.0:8080->80/tcp, [::]:8080->80/tcp
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-lab3$ curl -sI http://localhost:8080
+    HTTP/1.1 200 OK
+    Date: Sat, 26 Dec 2026 06:46:05 GMT
+    Server: Apache
+    Last-Modified: Sat, 26 Dec 2026 06:42:20 GMT
+    ETag: "431-66383be030b00"
+    Accept-Ranges: bytes
+    Content-Length: 1073
+    Content-Type: text/html
+    
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-lab3$ curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8080/nema
+    404
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-lab3$ curl -s http://localhost:8080/nema | grep h1
+      <h1>404. Сторінку не знайдено</h1>
+Рисунок 4 – Запуск контейнера та перевірка відповідей
+
+Головна сторінка повертає код 200, неіснуюча адреса код 404 і власну сторінку. Заголовок Server містить лише слово Apache, без версії.
+
+    [зображення подано у звіті PDF]
+Рисунок 5 – Головна сторінка у браузері
+
+    [зображення подано у звіті PDF]
+Рисунок 6 – Власна сторінка помилки 404
+
+4.5 Журнали та монтування каталогу
+
+Команда docker logs нічого не показала, бо Apache в Alpine пише журнали у файли, а не в stdout. Тому їх прочитано всередині контейнера.
+
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-lab3$ docker logs web_server
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-lab3$ docker exec web_server tail -n 5 /var/log/apache2/access.log
+    172.17.0.1 - - [26/Dec/2026:06:46:05 +0000] "HEAD / HTTP/1.1" 200 - "-" "curl/8.7.1"
+    172.17.0.1 - - [26/Dec/2026:06:46:05 +0000] "GET /nema HTTP/1.1" 404 465 "-" "curl/8.7.1"
+    172.17.0.1 - - [26/Dec/2026:06:46:05 +0000] "GET /nema HTTP/1.1" 404 465 "-" "curl/8.7.1"
+Рисунок 7 – Журнал доступу всередині контейнера
+
+Другий контейнер запущено з монтуванням каталогу host_logs. Після чотирьох запитів файли access.log та error.log з’явилися на комп’ютері й залишаться там після видалення контейнера.
+
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-lab3$ docker run -d -p 8081:80 \
+      -v "$(pwd)/host_logs:/var/log/apache2" \
+      --name web_server_mounted my-apache-alpine:v1
+    b6594485fb896d5bd1e12e0dd9343283e8536e3afb4dc147ccb581c1553f66ff
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-lab3$ sleep 2
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-lab3$ for i in 1 2 3; do curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8081/; done
+    200
+    200
+    200
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-lab3$ curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8081/nema
+    404
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-lab3$ ls -l host_logs
+    total 16
+    -rw-r--r--  1 verenych74  staff  351 Dec 26 07:46 access.log
+    -rw-r--r--  1 verenych74  staff  247 Dec 26 07:46 error.log
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-lab3$ cat host_logs/access.log
+    172.17.0.1 - - [26/Dec/2026:06:46:07 +0000] "GET / HTTP/1.1" 200 1073 "-" "curl/8.7.1"
+    172.17.0.1 - - [26/Dec/2026:06:46:07 +0000] "GET / HTTP/1.1" 200 1073 "-" "curl/8.7.1"
+    172.17.0.1 - - [26/Dec/2026:06:46:07 +0000] "GET / HTTP/1.1" 200 1073 "-" "curl/8.7.1"
+    172.17.0.1 - - [26/Dec/2026:06:46:07 +0000] "GET /nema HTTP/1.1" 404 465 "-" "curl/8.7.1"
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-lab3$ cat host_logs/error.log
+    [Sat Dec 26 06:46:05.391801 2026] [mpm_prefork:notice] [pid 1:tid 1] AH00163: Apache/2.4.72 (Unix) configured -- resuming normal operations
+    [Sat Dec 26 06:46:05.392140 2026] [core:notice] [pid 1:tid 1] AH00094: Command line: 'httpd -D FOREGROUND'
+Рисунок 8 – Збереження журналів на основній системі
+
+4.6 Робота всередині контейнера та його видалення
+
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-lab3$ docker exec web_server sh -c 'ps aux; cat /etc/alpine-release; httpd -v'
+    PID   USER     TIME  COMMAND
+        1 root      0:00 httpd -D FOREGROUND
+        7 apache    0:00 httpd -D FOREGROUND
+        8 apache    0:00 httpd -D FOREGROUND
+        9 apache    0:00 httpd -D FOREGROUND
+       10 apache    0:00 httpd -D FOREGROUND
+       11 apache    0:00 httpd -D FOREGROUND
+       17 root      0:00 sh -c ps aux; cat /etc/alpine-release; httpd -v
+       23 root      0:00 ps aux
+    3.25.1
+    Server version: Apache/2.4.72 (Unix)
+    Server built:   Dec 11 2026 02:12:34
+Рисунок 9 – Процеси та версії всередині контейнера
+
+Процес httpd має PID 1. Головний процес працює від імені root, бо відкриває порт 80, а запити обробляють процеси користувача apache.
+
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-lab3$ docker stop web_server web_server_mounted
+    web_server
+    web_server_mounted
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-lab3$ docker rm web_server web_server_mounted
+    web_server
+    web_server_mounted
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-lab3$ docker ps -a
+    CONTAINER ID   IMAGE          COMMAND                  CREATED          STATUS                                PORTS                                     NAMES
+    e9f375aa1aa9   news:v3        "docker-php-entrypoi…"   15 seconds ago   Exited (137) Less than a second ago                                             news-blue
+    1e8f71d26637   news:v2        "docker-php-entrypoi…"   25 seconds ago   Up 25 seconds                         8000/tcp                                  news-green
+    167e6f72f58c   nginx:alpine   "/docker-entrypoint.…"   31 seconds ago   Up 30 seconds                         0.0.0.0:8090->80/tcp, [::]:8090->80/tcp   news-proxy
+Рисунок 10 – Зупинення та видалення контейнерів
+
+Контейнери web_server і web_server_mounted видалено. Контейнери news у списку належать до практичного завдання № 2.
+
+5 ВІДПОВІДІ НА КОНТРОЛЬНІ ЗАПИТАННЯ
+
+1. Чому образ Alpine часто обирають для контейнерів замість Ubuntu чи Debian?
+Він малий: у цій роботі базовий образ займає 13,6 МБ. Менший образ швидше завантажується, а менша кількість пакетів зменшує кількість можливих вразливостей. Недолік: замість glibc використовується musl, тому деякі готові двійкові програми не запускаються або потребують перезбирання.
+
+2. У чому різниця між CMD та ENTRYPOINT? Чи можна використовувати їх разом?
+ENTRYPOINT задає програму, яка запускається завжди. CMD задає типову команду або типові аргументи, які легко замінити в docker run. Разом вони поєднуються: ENTRYPOINT ["httpd"] і CMD ["-D", "FOREGROUND"] дають ту саму команду, але користувач може передати інші аргументи. Замінити ENTRYPOINT можна лише ключем --entrypoint.
+
+3. Навіщо запускати Apache з параметром -D FOREGROUND?
+Без нього Apache переходить у фон, а початковий процес завершується. Docker стежить саме за процесом із PID 1, тому контейнер одразу зупинився б.
+
+4. У чому різниця між Bind Mounts та Named Volumes?
+Bind mount підключає конкретний каталог комп’ютера за його шляхом. Він зручний для розробки та перегляду журналів, але залежить від структури каталогів і прав на основній системі. Named volume створює та зберігає сам Docker, його простіше переносити й резервувати, тому його обирають для даних, наприклад для баз.
+
+5. Чому команди встановлення та очищення кешу об’єднують в одну інструкцію RUN?
+Кожна інструкція RUN утворює окремий шар. Якщо видалити кеш у наступному шарі, файли лишаться в попередньому й образ не зменшиться. Ключ --no-cache в apk взагалі не зберігає кеш, тому окреме очищення не потрібне.
+
+6 ВИСНОВКИ
+
+Створено образ із вебсервером Apache2 на основі Alpine розміром 23,9 МБ. Контейнер віддає власну сторінку та сторінку помилки 404, а його стан перевіряє інструкція HEALTHCHECK.
+Перевірено два способи отримати журнали. Без монтування вони існують лише разом із контейнером, із bind mount зберігаються на комп’ютері. Також підтверджено, що контейнер живе, доки працює процес із PID 1, тому сервер потрібно запускати на передньому плані.
+
+7 ВИКОРИСТАНІ ДЖЕРЕЛА
+
+1. Dockerfile reference. Docker Docs. URL: https://docs.docker.com/reference/dockerfile/ (дата звернення: 26.12.2026).
+2. Bind mounts. Docker Docs. URL: https://docs.docker.com/engine/storage/bind-mounts/ (дата звернення: 26.12.2026).
+3. Alpine Linux Wiki: Apache. URL: https://wiki.alpinelinux.org/wiki/Apache (дата звернення: 26.12.2026).
+4. Apache HTTP Server Version 2.4 Documentation. URL: https://httpd.apache.org/docs/2.4/ (дата звернення: 26.12.2026).
+
+ДОДАТОК А
+Відеозапис
+
+Відеозапис доповіді: [ПОСИЛАННЯ НА ВІДЕО]
+Хронологічний опис відеозапису:
+00:00 – тема та структура проєкту
+00:40 – Dockerfile за інструкціями
+02:00 – збирання та порівняння розмірів
+03:20 – запуск, сторінка у браузері та помилка 404
+04:30 – журнали та монтування каталогу
+06:00 – висновки
+
+ДОДАТОК Б
+Програмний код
+
+GitHub репозиторій: https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii/tree/main/Lab3/pzpi-23-6-verenych-heorhii-lab3
+
+Б.1 Dockerfile
+https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii/blob/main/Lab3/pzpi-23-6-verenych-heorhii-lab3/Dockerfile
+
+     1  FROM alpine:3.25
+     2  
+     3  LABEL maintainer="Heorhii Verenych <heorhii.verenych@nure.ua>"
+     4  
+     5  ENV SERVER_NAME=localhost
+     6  
+     7  # Один шар: пакет, каталог PID-файлу та налаштування сервера; кеш apk не зберігається
+     8  RUN apk add --no-cache apache2 && \
+     9      mkdir -p /run/apache2 && \
+    10      printf 'ServerName ${SERVER_NAME}\nServerTokens Prod\nErrorDocument 404 /404.html\n' > /etc/apache2/conf.d/site.conf
+    11  
+    12  COPY public_html/ /var/www/localhost/htdocs/
+    13  
+    14  EXPOSE 80
+    15  
+    16  HEALTHCHECK --interval=30s --timeout=3s CMD wget -q -O /dev/null http://127.0.0.1/ || exit 1
+    17  
+    18  CMD ["httpd", "-D", "FOREGROUND"]
+
+Б.2 Головна сторінка index.html
+https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii/blob/main/Lab3/pzpi-23-6-verenych-heorhii-lab3/public_html/index.html
+
+     1  <!DOCTYPE html>
+     2  <html lang="uk">
+     3  <head>
+     4    <meta charset="utf-8">
+     5    <meta name="viewport" content="width=device-width, initial-scale=1">
+     6    <title>Лабораторна робота №3</title>
+     7    <style>
+     8      body { font: 18px/1.5 system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1rem; }
+     9      dt { font-weight: 600; }
+    10      dd { margin: 0 0 .75rem; }
+    11    </style>
+    12  </head>
+    13  <body>
+    14    <h1>Вебсервер Apache2 у контейнері Alpine</h1>
+    15    <dl>
+    16      <dt>Студент</dt><dd>Веренич Георгій Едуардович</dd>
+    17      <dt>Група</dt><dd>ПЗПІ-23-6</dd>
+    18      <dt>Стан вебсервера</dt><dd id="status">перевіряється…</dd>
+    19    </dl>
+    20    <script>
+    21      fetch('/', { method: 'HEAD', cache: 'no-store' })
+    22        .then(r => { status_(`працює, код відповіді ${r.status}, сервер ${r.headers.get('Server')}`); })
+    23        .catch(() => { status_('не відповідає'); });
+    24      function status_(text) { document.getElementById('status').textContent = text; }
+    25    </script>
+    26  </body>
+    27  </html>
+
+Б.3 Сторінка помилки 404.html
+https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii/blob/main/Lab3/pzpi-23-6-verenych-heorhii-lab3/public_html/404.html
+
+     1  <!DOCTYPE html>
+     2  <html lang="uk">
+     3  <head>
+     4    <meta charset="utf-8">
+     5    <title>404. Сторінку не знайдено</title>
+     6    <style>body { font: 18px/1.5 system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1rem; }</style>
+     7  </head>
+     8  <body>
+     9    <h1>404. Сторінку не знайдено</h1>
+    10    <p>Такої адреси на цьому сервері немає. <a href="/">Повернутися на головну</a></p>
+    11  </body>
+    12  </html>
+

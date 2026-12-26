@@ -1,0 +1,107 @@
+---
+- name: Configure Production Web Server
+  hosts: webservers
+  become: true
+  vars:
+    server_port: 80
+    app_domain: devops-lab.local
+    app_port: 18080
+    app_dir: /opt/app
+
+  tasks:
+    - name: Update apt cache and install base packages
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+          - git
+          - htop
+          - nginx
+          - python3-debian
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Add the official Docker repository
+      ansible.builtin.deb822_repository:
+        name: docker
+        types: deb
+        uris: https://download.docker.com/linux/debian
+        suites: "{{ ansible_facts['distribution_release'] }}"
+        components: stable
+        architectures: "{{ {'aarch64': 'arm64', 'x86_64': 'amd64'}[ansible_facts['architecture']] }}"
+        signed_by: https://download.docker.com/linux/debian/gpg
+      register: docker_repo
+      when: not ansible_check_mode
+
+    - name: Refresh apt cache after adding the repository
+      ansible.builtin.apt:
+        update_cache: true
+      when: docker_repo is changed
+
+    - name: Install Docker Engine and Docker Compose
+      ansible.builtin.apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-buildx-plugin
+          - docker-compose-plugin
+        state: present
+      when: not ansible_check_mode
+
+    - name: Ensure Docker service is started and enabled
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+      when: not ansible_check_mode
+
+    - name: Create the application directory
+      ansible.builtin.file:
+        path: "{{ app_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Deploy the Compose file and the application page
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: "{{ app_dir }}/{{ item }}"
+        mode: "0644"
+      loop:
+        - compose.yaml
+        - index.html
+
+    - name: Start the application container
+      ansible.builtin.command:
+        cmd: docker compose up -d
+        chdir: "{{ app_dir }}"
+      register: compose
+      changed_when: "'Started' in compose.stderr or 'Created' in compose.stderr or 'Recreated' in compose.stderr"
+      when: not ansible_check_mode
+
+    - name: Deploy custom Nginx configuration template
+      ansible.builtin.template:
+        src: nginx.conf.j2
+        dest: /etc/nginx/sites-available/default
+        mode: "0644"
+      notify: Reload Nginx
+      when: not ansible_check_mode
+
+    - name: Validate the Nginx configuration
+      ansible.builtin.command: nginx -t
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Ensure Nginx service is started and enabled
+      ansible.builtin.service:
+        name: nginx
+        state: started
+        enabled: true
+      when: not ansible_check_mode
+
+  handlers:
+    - name: Reload Nginx
+      ansible.builtin.service:
+        name: nginx
+        state: reloaded

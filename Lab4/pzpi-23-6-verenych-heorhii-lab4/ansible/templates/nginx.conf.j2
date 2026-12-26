@@ -1,0 +1,19 @@
+server {
+    listen {{ server_port }};
+    server_name {{ app_domain }};
+
+    # Запити передаються застосунку в контейнері Docker
+    location / {
+        proxy_pass http://127.0.0.1:{{ app_port }};
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        add_header X-Served-By nginx-reverse-proxy;
+    }
+
+    # Відповідає сам Nginx, без застосунку
+    location = /health {
+        default_type text/plain;
+        return 200 'Configured via Ansible IaC! Domain: {{ app_domain }}\n';
+    }
+}

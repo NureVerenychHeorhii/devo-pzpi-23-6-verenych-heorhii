@@ -1,0 +1,635 @@
+                  Харківський національний університет радіоелектроніки
+                               Факультет комп’ютерних наук
+                               Кафедра програмної інженерії
+
+                                           ЗВІТ
+                                до лабораторної роботи № 4
+                             з дисципліни «Технології DevOps»
+на тему: «Автоматизація конфігурації Linux-сервера та управління інфраструктурою за допомогою Ansible та Terraform»
+
+Виконав: ст. гр. ПЗПІ-23-6 Веренич Георгій
+Перевірив: ст. викладач кафедри ПІ Сокорчук Ігор Петрович
+
+                                       Харків 2026
+
+1 ІСТОРІЯ ЗМІН
+
+Таблиця 1 – Історія змін звіту
+    № | Дата | Версія звіту | Опис змін та виправлень
+    1 | 26.12.2026 | 0.1 | Підготовлено віртуальну машину, inventory та playbook
+    2 | 26.12.2026 | 0.2 | Перевірено ідемпотентність, додано частину з Terraform
+    3 | 26.12.2026 | 1.0 | Додано відповіді, висновки та програмний код
+
+2 МЕТА РОБОТИ
+
+Навчитися описувати конфігурацію сервера та інфраструктуру кодом: налаштувати сервер Debian за допомогою Ansible, перевірити ідемпотентність сценарію та створити ресурси Docker за допомогою Terraform.
+
+3 КОРОТКІ ТЕОРЕТИЧНІ ВІДОМОСТІ
+
+Ansible підключається до серверів через SSH і виконує модулі, які приводять систему до описаного стану. Список серверів зберігають в inventory, послідовність завдань у playbook, а шаблони конфігурацій пишуть мовою Jinja2.
+Terraform порівнює опис ресурсів із файлом стану, показує план змін і виконує його. Він створює інфраструктуру, а Ansible зазвичай налаштовує те, що вже створено.
+
+4 ПОРЯДОК ВИКОНАННЯ РОБОТИ
+
+4.1 Середовище
+
+Керівним вузлом є комп’ютер із macOS, на якому встановлено Ansible core 2.22.1 і Terraform 1.17.3. Керований вузол web1 є віртуальною машиною Debian 12, запущеною засобом Lima. На ньому створено користувача deployer з доступом за ключем SSH. Порт SSH машини доступний як 127.0.0.1:60024, порт 80 як localhost:8094.
+
+4.2 Перевірка зв’язку
+
+    verenych74@MBP-Georgij:ansible$ ansible all -i inventory.ini -m ping
+    web1 | SUCCESS => {
+        "changed": false,
+        "ping": "pong"
+    }
+Рисунок 1 – Відповідь вузла на модуль ping
+
+    verenych74@MBP-Georgij:ansible$ ansible webservers -i inventory.ini -m command -a "df -h"
+    web1 | CHANGED | rc=0 >>
+    Filesystem      Size  Used Avail Use% Mounted on
+    udev            952M     0  952M   0% /dev
+    tmpfs           199M  448K  198M   1% /run
+    /dev/vda1        15G  985M   13G   7% /
+    tmpfs           992M     0  992M   0% /dev/shm
+    tmpfs           5.0M     0  5.0M   0% /run/lock
+    efivarfs         56K   912   56K   2% /sys/firmware/efi/efivars
+    /dev/vda15      127M   13M  115M  10% /boot/efi
+    /dev/vdb         21M   21M     0 100% /mnt/lima-cidata
+    tmpfs           199M     0  199M   0% /run/user/501
+    tmpfs           199M     0  199M   0% /run/user/1000
+    verenych74@MBP-Georgij:ansible$ ansible webservers -i inventory.ini -m command -a "uname -sr"
+    web1 | CHANGED | rc=0 >>
+    Linux 6.1.0-59-cloud-arm64
+Рисунок 2 – Окремі команди Ansible: місце на диску та версія ядра
+
+4.3 Playbook
+
+Сценарій site.yml встановлює базові пакети та Nginx, додає офіційний репозиторій Docker, встановлює Docker Engine з Docker Compose, запускає контейнер застосунку та налаштовує Nginx як зворотний проксі. Повні тексти наведено в додатку Б.
+
+Таблиця 2 – Файли частини Ansible
+    Файл | Призначення
+    inventory.ini | Група webservers та параметри підключення
+    ansible.cfg | Шлях до inventory та параметри SSH
+    site.yml | Послідовність завдань, змінні та обробник Reload Nginx
+    templates/nginx.conf.j2 | Шаблон зворотного проксі з адресою /health
+    templates/compose.yaml.j2 | Опис контейнера застосунку
+    templates/index.html.j2 | Сторінка, у яку підставляються дані про вузол
+
+    verenych74@MBP-Georgij:ansible$ ansible-playbook -i inventory.ini site.yml --syntax-check
+    
+    playbook: site.yml
+Рисунок 3 – Перевірка синтаксису
+
+    verenych74@MBP-Georgij:ansible$ ansible-playbook -i inventory.ini site.yml --check
+    …
+    
+    TASK [Deploy custom Nginx configuration template] ******************************
+    skipping: [web1]
+    
+    TASK [Validate the Nginx configuration] ****************************************
+    skipping: [web1]
+    
+    TASK [Ensure Nginx service is started and enabled] *****************************
+    skipping: [web1]
+    
+    PLAY RECAP *********************************************************************
+    web1                       : ok=4    changed=3    unreachable=0    failed=0    skipped=8    rescued=0    ignored=0
+Рисунок 4 – Пробний запуск без змін на сервері
+
+У пробному режимі пропущено завдання, які залежать від ще не встановлених пакетів: служби docker на чистому сервері немає, тому перевірити її неможливо.
+
+    verenych74@MBP-Georgij:ansible$ ansible-playbook -i inventory.ini site.yml
+    
+    PLAY [Configure Production Web Server] *****************************************
+    
+    TASK [Gathering Facts] *********************************************************
+    ok: [web1]
+    
+    TASK [Update apt cache and install base packages] ******************************
+    changed: [web1]
+    
+    TASK [Add the official Docker repository] **************************************
+    changed: [web1]
+    
+    TASK [Refresh apt cache after adding the repository] ***************************
+    changed: [web1]
+    
+    TASK [Install Docker Engine and Docker Compose] ********************************
+    changed: [web1]
+    
+    TASK [Ensure Docker service is started and enabled] ****************************
+    ok: [web1]
+    
+    TASK [Create the application directory] ****************************************
+    changed: [web1]
+    
+    TASK [Deploy the Compose file and the application page] ************************
+    changed: [web1] => (item=compose.yaml)
+    changed: [web1] => (item=index.html)
+    
+    TASK [Start the application container] *****************************************
+    changed: [web1]
+    
+    TASK [Deploy custom Nginx configuration template] ******************************
+    changed: [web1]
+    
+    TASK [Validate the Nginx configuration] ****************************************
+    ok: [web1]
+    
+    TASK [Ensure Nginx service is started and enabled] *****************************
+    ok: [web1]
+    
+    RUNNING HANDLER [Reload Nginx] *************************************************
+    changed: [web1]
+    
+    PLAY RECAP *********************************************************************
+    web1                       : ok=13   changed=9    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0
+Рисунок 5 – Перше виконання сценарію
+
+Перший запуск змінив дев’ять завдань із тринадцяти. Обробник Reload Nginx спрацював один раз, наприкінці, бо змінився шаблон конфігурації.
+
+    verenych74@MBP-Georgij:ansible$ ansible-playbook -i inventory.ini site.yml
+    
+    PLAY [Configure Production Web Server] *****************************************
+    
+    TASK [Gathering Facts] *********************************************************
+    ok: [web1]
+    
+    TASK [Update apt cache and install base packages] ******************************
+    ok: [web1]
+    
+    TASK [Add the official Docker repository] **************************************
+    ok: [web1]
+    
+    TASK [Refresh apt cache after adding the repository] ***************************
+    skipping: [web1]
+    
+    TASK [Install Docker Engine and Docker Compose] ********************************
+    ok: [web1]
+    
+    TASK [Ensure Docker service is started and enabled] ****************************
+    ok: [web1]
+    
+    TASK [Create the application directory] ****************************************
+    ok: [web1]
+    
+    TASK [Deploy the Compose file and the application page] ************************
+    ok: [web1] => (item=compose.yaml)
+    ok: [web1] => (item=index.html)
+    
+    TASK [Start the application container] *****************************************
+    ok: [web1]
+    
+    TASK [Deploy custom Nginx configuration template] ******************************
+    ok: [web1]
+    
+    TASK [Validate the Nginx configuration] ****************************************
+    ok: [web1]
+    
+    TASK [Ensure Nginx service is started and enabled] *****************************
+    ok: [web1]
+    
+    PLAY RECAP *********************************************************************
+    web1                       : ok=11   changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0
+Рисунок 6 – Повторне виконання сценарію
+
+Повторний запуск показав changed=0: стан сервера вже відповідає опису, тому Ansible нічого не змінив. Модуль command сам не визначає, чи були зміни, тому для docker compose задано умову changed_when.
+
+4.4 Перевірка результату
+
+    verenych74@MBP-Georgij:ansible$ curl -si http://localhost:8094/health
+    HTTP/1.1 200 OK
+    Server: nginx/1.22.1
+    Date: Sat, 26 Dec 2026 06:49:35 GMT
+    Content-Type: text/plain
+    Content-Length: 53
+    Connection: keep-alive
+    
+    Configured via Ansible IaC! Domain: devops-lab.local
+    verenych74@MBP-Georgij:ansible$ curl -si http://localhost:8094/ | sed -n '1,/^\r*$/p'
+    HTTP/1.1 200 OK
+    Server: nginx/1.22.1
+    Date: Sat, 26 Dec 2026 06:49:35 GMT
+    Content-Type: text/html
+    Content-Length: 587
+    Connection: keep-alive
+    Last-Modified: Sat, 26 Dec 2026 06:46:59 GMT
+    ETag: "6b2f62e3-24b"
+    Accept-Ranges: bytes
+    X-Served-By: nginx-reverse-proxy
+    
+    verenych74@MBP-Georgij:ansible$ curl -s http://localhost:8094/ | grep -E 'h1|<p>'
+      <h1>Сервер налаштовано через Ansible</h1>
+      <p>Домен: devops-lab.local. Вузол: web1, Debian 12.15.</p>
+      <p>Сторінку віддає контейнер Docker, запит до нього передав Nginx.</p>
+      <p>Веренич Георгій, ПЗПІ-23-6, лабораторна робота №4</p>
+    verenych74@MBP-Georgij:ansible$ ansible webservers -b -m command -a "docker ps"
+    web1 | CHANGED | rc=0 >>
+    CONTAINER ID   IMAGE          COMMAND                  CREATED         STATUS        PORTS                     NAMES
+    e6c5e4a86c87   nginx:alpine   "/docker-entrypoint.…"   2 minutes ago   Up 1 second   127.0.0.1:18080->80/tcp   app
+    verenych74@MBP-Georgij:ansible$ ansible webservers -b -m command -a "docker compose version"
+    web1 | CHANGED | rc=0 >>
+    Docker Compose version v5.8.1
+Рисунок 7 – Відповіді сервера, контейнер і версія Docker Compose
+
+    [зображення подано у звіті PDF]
+Рисунок 8 – Сторінка застосунку у браузері
+
+Адресу /health обробляє сам Nginx, головну сторінку віддає контейнер через проксі, про що свідчить заголовок X-Served-By.
+
+4.5 Terraform
+
+Файл main.tf описує мережу, образ nginx:alpine та контейнер із портом 8082. Адресу Docker провайдер отримує зі змінної середовища DOCKER_HOST.
+
+Команди частини Terraform:
+
+    export DOCKER_HOST=$(docker context inspect colima --format '{{.Endpoints.docker.Host}}')
+    terraform init
+    terraform plan
+    terraform apply -auto-approve
+    curl -sI http://localhost:8082
+    terraform state list
+    terraform destroy -auto-approve
+
+    verenych74@MBP-Georgij:terraform$ terraform init -no-color
+    Initializing the backend...
+    
+    Initializing provider plugins...
+    - Finding kreuzwerker/docker versions matching "~> 3.0"...
+    - Installing kreuzwerker/docker v3.9.0...
+    - Installed kreuzwerker/docker v3.9.0 (self-signed, key ID 0DCE698927DAF8EC)
+    Partner and community providers are signed by their developers.
+    If you'd like to know more about provider signing, you can read about it here:
+    https://developer.hashicorp.com/terraform/cli/plugins/signing
+    
+    Terraform has created a lock file .terraform.lock.hcl to record the provider
+    selections it made above. Include this file in your version control repository
+    so that Terraform can guarantee to make the same selections by default when
+    you run "terraform init" in the future.
+    
+    …
+Рисунок 9 – Ініціалізація та завантаження провайдера
+
+    verenych74@MBP-Georgij:terraform$ terraform plan -no-color
+    …
+          + image_id     = (known after apply)
+          + keep_locally = false
+          + name         = "nginx:alpine"
+          + repo_digest  = (known after apply)
+        }
+    
+      # docker_network.lab will be created
+      + resource "docker_network" "lab" {
+          + driver      = (known after apply)
+          + id          = (known after apply)
+          + internal    = (known after apply)
+          + ipam_driver = "default"
+          + name        = "terraform-lab"
+          + options     = (known after apply)
+          + scope       = (known after apply)
+    
+          + ipam_config (known after apply)
+        }
+    
+    Plan: 3 to add, 0 to change, 0 to destroy.
+    
+    Changes to Outputs:
+      + url = "http://localhost:8082"
+    
+    ─────────────────────────────────────────────────────────────────────────────
+    
+    Note: You didn't use the -out option to save this plan, so Terraform can't
+    guarantee to take exactly these actions if you run "terraform apply" now.
+Рисунок 10 – План: буде створено три ресурси
+
+    verenych74@MBP-Georgij:terraform$ terraform apply -auto-approve -no-color
+    …
+        }
+    
+    Plan: 3 to add, 0 to change, 0 to destroy.
+    
+    Changes to Outputs:
+      + url = "http://localhost:8082"
+    docker_network.lab: Creating...
+    docker_image.nginx: Creating...
+    docker_network.lab: Creation complete after 2s [id=1bc0498075f9bcad7ac1bdfde7ba323c4d38ba6d54040433e34020714be59c93]
+    docker_image.nginx: Creation complete after 4s [id=sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8nginx:alpine]
+    docker_container.nginx: Creating...
+    docker_container.nginx: Creation complete after 0s [id=79522cad7b78d8656e7a3389f257b0c70f1af84063ff8a47849d879614cc7ac5]
+    
+    Apply complete! Resources: 3 added, 0 changed, 0 destroyed.
+    
+    Outputs:
+    
+    url = "http://localhost:8082"
+    verenych74@MBP-Georgij:terraform$ curl -sI http://localhost:8082 | head -n 3
+    HTTP/1.1 200 OK
+    Server: nginx/1.31.11
+    Date: Sat, 26 Dec 2026 06:45:36 GMT
+    verenych74@MBP-Georgij:terraform$ docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Ports}}'
+    NAMES                     IMAGE                 PORTS
+    terraform-managed-nginx   25a0ee122bb0          0.0.0.0:8082->80/tcp
+    web_server                my-apache-alpine:v1   0.0.0.0:8080->80/tcp, [::]:8080->80/tcp
+Рисунок 11 – Створення ресурсів і перевірка відповіді
+
+    verenych74@MBP-Georgij:terraform$ terraform state list
+    docker_container.nginx
+    docker_image.nginx
+    docker_network.lab
+    verenych74@MBP-Georgij:terraform$ python3 -c "import json;s=json.load(open('terraform.tfstate'));print('serial',s['serial'],'| terraform',s['terraform_version']);[print(r['type'],r['name'],r['instances'][0]['attributes']['id'][:24]) for r in s['resources']]"
+    serial 4 | terraform 1.17.3
+    docker_container nginx 79522cad7b78d8656e7a3389
+    docker_image nginx sha256:25a0ee122bb000ec1
+    docker_network lab 1bc0498075f9bcad7ac1bdfd
+Рисунок 12 – Ресурси у файлі стану
+
+    verenych74@MBP-Georgij:terraform$ terraform destroy -auto-approve -no-color | tail -n 12
+    Plan: 0 to add, 0 to change, 3 to destroy.
+    
+    Changes to Outputs:
+      - url = "http://localhost:8082" -> null
+    docker_container.nginx: Destroying... [id=79522cad7b78d8656e7a3389f257b0c70f1af84063ff8a47849d879614cc7ac5]
+    docker_container.nginx: Destruction complete after 0s
+    docker_network.lab: Destroying... [id=1bc0498075f9bcad7ac1bdfde7ba323c4d38ba6d54040433e34020714be59c93]
+    docker_image.nginx: Destroying... [id=sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8nginx:alpine]
+    docker_image.nginx: Destruction complete after 0s
+    docker_network.lab: Destruction complete after 2s
+    
+    Destroy complete! Resources: 3 destroyed.
+    verenych74@MBP-Georgij:terraform$ docker ps -a --format '{{.Names}}'
+    web_server_mounted
+    web_server
+Рисунок 13 – Видалення ресурсів
+
+Terraform сам визначив порядок: спершу мережа та образ, потім контейнер, який на них посилається. Під час видалення порядок зворотний.
+
+5 ВІДПОВІДІ НА КОНТРОЛЬНІ ЗАПИТАННЯ
+
+1. У чому різниця між Infrastructure as Code та Configuration Management?
+Infrastructure as Code означає опис інфраструктури файлами, які зберігають у Git. У вузькому значенні так називають створення ресурсів: серверів, мереж, дисків (Terraform). Configuration Management налаштовує вже наявні сервери: пакети, файли, служби (Ansible). У цій роботі Terraform створював мережу та контейнер, а Ansible налаштовував Debian.
+
+2. Що таке ідемпотентність і чому вона важлива?
+Це властивість операції давати той самий результат незалежно від кількості повторень. Сценарій можна безпечно запускати знову після збою або за розкладом, щоб усунути ручні зміни. У роботі це підтверджено повторним запуском із changed=0.
+
+3. Чому Ansible називають безагентним і яка в цьому перевага порівняно з Puppet та Chef?
+На керованому вузлі не потрібна постійна служба, достатньо SSH і Python. Puppet і Chef зазвичай використовують агент, який треба встановити, оновлювати та захищати. Натомість агент сам періодично відновлює стан, а Ansible потрібно запускати.
+
+4. Для чого потрібні Handlers?
+Це завдання, які виконуються лише після сповіщення notify і лише один раз наприкінці. Завдяки цьому Nginx перечитує конфігурацію тільки тоді, коли вона змінилася.
+
+5. Яке призначення файлу terraform.tfstate і чому його потрібно захищати?
+Він пов’язує ресурси з опису з реальними об’єктами та їхніми ідентифікаторами. Без нього Terraform не знає, що вже створено. У файлі можуть бути паролі та ключі у відкритому вигляді, тому його не додають до Git, а зберігають у віддаленому сховищі з шифруванням, обмеженим доступом і блокуванням одночасних змін.
+
+6 ВИСНОВКИ
+
+Сервер Debian налаштовано одним сценарієм: встановлено Docker, запущено контейнер і налаштовано Nginx як зворотний проксі. Повторний запуск не вніс змін, отже сценарій ідемпотентний.
+За допомогою Terraform створено, перевірено та видалено мережу, образ і контейнер. Файл стану та ключі доступу до репозиторію не додано.
+Під час роботи виявлено конфлікт: порт застосунку 8080 збігся з портом контейнера з лабораторної роботи № 3. Порт змінено на 18080 одним рядком у змінних сценарію, усі шаблони отримали нове значення автоматично.
+
+7 ВИКОРИСТАНІ ДЖЕРЕЛА
+
+1. Ansible Documentation. URL: https://docs.ansible.com/ (дата звернення: 26.12.2026).
+2. Terraform Documentation. URL: https://developer.hashicorp.com/terraform/docs (дата звернення: 26.12.2026).
+3. Docker Provider. Terraform Registry. URL: https://registry.terraform.io/providers/kreuzwerker/docker/latest/docs (дата звернення: 26.12.2026).
+4. Geerling J. Ansible for DevOps. URL: https://www.ansiblefordevops.com/ (дата звернення: 26.12.2026).
+
+ДОДАТОК А
+Відеозапис
+
+Відеозапис доповіді: [ПОСИЛАННЯ НА ВІДЕО]
+Хронологічний опис відеозапису:
+00:00 – тема та середовище
+00:50 – inventory, playbook і шаблони
+02:30 – запуск сценарію та повторний запуск
+04:30 – перевірка у браузері
+05:10 – Terraform: план, створення, стан, видалення
+07:00 – висновки
+
+ДОДАТОК Б
+Програмний код
+
+GitHub репозиторій: https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii/tree/main/Lab4/pzpi-23-6-verenych-heorhii-lab4
+
+Б.1 inventory.ini
+https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii/blob/main/Lab4/pzpi-23-6-verenych-heorhii-lab4/ansible/inventory.ini
+
+    1  [webservers]
+    2  web1 ansible_host=127.0.0.1 ansible_port=60024 ansible_user=deployer ansible_ssh_private_key_file=~/.lima/_config/user
+    3  
+    4  [all:vars]
+    5  ansible_python_interpreter=/usr/bin/python3
+
+Б.2 ansible.cfg
+https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii/blob/main/Lab4/pzpi-23-6-verenych-heorhii-lab4/ansible/ansible.cfg
+
+    1  [defaults]
+    2  inventory = inventory.ini
+    3  # Навчальна ВМ перестворюється, тому її ключ приймається під час першого підключення
+    4  [ssh_connection]
+    5  ssh_args = -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=./.known_hosts -o ControlMaster=auto -o ControlPersist=60s
+
+Б.3 site.yml
+https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii/blob/main/Lab4/pzpi-23-6-verenych-heorhii-lab4/ansible/site.yml
+
+      1  ---
+      2  - name: Configure Production Web Server
+      3    hosts: webservers
+      4    become: true
+      5    vars:
+      6      server_port: 80
+      7      app_domain: devops-lab.local
+      8      app_port: 18080
+      9      app_dir: /opt/app
+     10  
+     11    tasks:
+     12      - name: Update apt cache and install base packages
+     13        ansible.builtin.apt:
+     14          name:
+     15            - ca-certificates
+     16            - curl
+     17            - git
+     18            - htop
+     19            - nginx
+     20            - python3-debian
+     21          state: present
+     22          update_cache: true
+     23          cache_valid_time: 3600
+     24  
+     25      - name: Add the official Docker repository
+     26        ansible.builtin.deb822_repository:
+     27          name: docker
+     28          types: deb
+     29          uris: https://download.docker.com/linux/debian
+     30          suites: "{{ ansible_facts['distribution_release'] }}"
+     31          components: stable
+     32          architectures: "{{ {'aarch64': 'arm64', 'x86_64': 'amd64'}[ansible_facts['architecture']] }}"
+     33          signed_by: https://download.docker.com/linux/debian/gpg
+     34        register: docker_repo
+     35        when: not ansible_check_mode
+     36  
+     37      - name: Refresh apt cache after adding the repository
+     38        ansible.builtin.apt:
+     39          update_cache: true
+     40        when: docker_repo is changed
+     41  
+     42      - name: Install Docker Engine and Docker Compose
+     43        ansible.builtin.apt:
+     44          name:
+     45            - docker-ce
+     46            - docker-ce-cli
+     47            - containerd.io
+     48            - docker-buildx-plugin
+     49            - docker-compose-plugin
+     50          state: present
+     51        when: not ansible_check_mode
+     52  
+     53      - name: Ensure Docker service is started and enabled
+     54        ansible.builtin.service:
+     55          name: docker
+     56          state: started
+     57          enabled: true
+     58        when: not ansible_check_mode
+     59  
+     60      - name: Create the application directory
+     61        ansible.builtin.file:
+     62          path: "{{ app_dir }}"
+     63          state: directory
+     64          mode: "0755"
+     65  
+     66      - name: Deploy the Compose file and the application page
+     67        ansible.builtin.template:
+     68          src: "{{ item }}.j2"
+     69          dest: "{{ app_dir }}/{{ item }}"
+     70          mode: "0644"
+     71        loop:
+     72          - compose.yaml
+     73          - index.html
+     74  
+     75      - name: Start the application container
+     76        ansible.builtin.command:
+     77          cmd: docker compose up -d
+     78          chdir: "{{ app_dir }}"
+     79        register: compose
+     80        changed_when: "'Started' in compose.stderr or 'Created' in compose.stderr or 'Recreated' in compose.stderr"
+     81        when: not ansible_check_mode
+     82  
+     83      - name: Deploy custom Nginx configuration template
+     84        ansible.builtin.template:
+     85          src: nginx.conf.j2
+     86          dest: /etc/nginx/sites-available/default
+     87          mode: "0644"
+     88        notify: Reload Nginx
+     89        when: not ansible_check_mode
+     90  
+     91      - name: Validate the Nginx configuration
+     92        ansible.builtin.command: nginx -t
+     93        changed_when: false
+     94        when: not ansible_check_mode
+     95  
+     96      - name: Ensure Nginx service is started and enabled
+     97        ansible.builtin.service:
+     98          name: nginx
+     99          state: started
+    100          enabled: true
+    101        when: not ansible_check_mode
+    102  
+    103    handlers:
+    104      - name: Reload Nginx
+    105        ansible.builtin.service:
+    106          name: nginx
+    107          state: reloaded
+
+Б.4 nginx.conf.j2
+https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii/blob/main/Lab4/pzpi-23-6-verenych-heorhii-lab4/ansible/templates/nginx.conf.j2
+
+     1  server {
+     2      listen {{ server_port }};
+     3      server_name {{ app_domain }};
+     4  
+     5      # Запити передаються застосунку в контейнері Docker
+     6      location / {
+     7          proxy_pass http://127.0.0.1:{{ app_port }};
+     8          proxy_set_header Host $host;
+     9          proxy_set_header X-Real-IP $remote_addr;
+    10          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    11          add_header X-Served-By nginx-reverse-proxy;
+    12      }
+    13  
+    14      # Відповідає сам Nginx, без застосунку
+    15      location = /health {
+    16          default_type text/plain;
+    17          return 200 'Configured via Ansible IaC! Domain: {{ app_domain }}\n';
+    18      }
+    19  }
+
+Б.5 compose.yaml.j2
+https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii/blob/main/Lab4/pzpi-23-6-verenych-heorhii-lab4/ansible/templates/compose.yaml.j2
+
+    1  services:
+    2    app:
+    3      image: nginx:alpine
+    4      container_name: app
+    5      restart: unless-stopped
+    6      ports:
+    7        - "127.0.0.1:{{ app_port }}:80"
+    8      volumes:
+    9        - ./index.html:/usr/share/nginx/html/index.html:ro
+
+Б.6 index.html.j2
+https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii/blob/main/Lab4/pzpi-23-6-verenych-heorhii-lab4/ansible/templates/index.html.j2
+
+     1  <!DOCTYPE html>
+     2  <html lang="uk">
+     3  <head><meta charset="utf-8"><title>{{ app_domain }}</title>
+     4  <style>body { font: 18px/1.5 system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1rem; }</style></head>
+     5  <body>
+     6    <h1>Сервер налаштовано через Ansible</h1>
+     7    <p>Домен: {{ app_domain }}. Вузол: {{ inventory_hostname }}, {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}.</p>
+     8    <p>Сторінку віддає контейнер Docker, запит до нього передав Nginx.</p>
+     9    <p>Веренич Георгій, ПЗПІ-23-6, лабораторна робота №4</p>
+    10  </body>
+    11  </html>
+
+Б.7 main.tf
+https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii/blob/main/Lab4/pzpi-23-6-verenych-heorhii-lab4/terraform/main.tf
+
+     1  terraform {
+     2    required_version = ">= 1.5"
+     3    required_providers {
+     4      docker = {
+     5        source  = "kreuzwerker/docker"
+     6        version = "~> 3.0"
+     7      }
+     8    }
+     9  }
+    10  
+    11  # Адресу Docker провайдер бере зі змінної середовища DOCKER_HOST
+    12  provider "docker" {}
+    13  
+    14  resource "docker_network" "lab" {
+    15    name = "terraform-lab"
+    16  }
+    17  
+    18  resource "docker_image" "nginx" {
+    19    name         = "nginx:alpine"
+    20    keep_locally = false
+    21  }
+    22  
+    23  resource "docker_container" "nginx" {
+    24    image = docker_image.nginx.image_id
+    25    name  = "terraform-managed-nginx"
+    26  
+    27    networks_advanced {
+    28      name = docker_network.lab.name
+    29    }
+    30  
+    31    ports {
+    32      internal = 80
+    33      external = 8082
+    34    }
+    35  }
+    36  
+    37  output "url" {
+    38    value = "http://localhost:${docker_container.nginx.ports[0].external}"
+    39  }
+

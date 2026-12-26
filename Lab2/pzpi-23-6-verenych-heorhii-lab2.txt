@@ -1,0 +1,395 @@
+                  Харківський національний університет радіоелектроніки
+                               Факультет комп’ютерних наук
+                               Кафедра програмної інженерії
+
+                                           ЗВІТ
+                                до лабораторної роботи № 2
+                             з дисципліни «Технології DevOps»
+           на тему: «Встановлення OpenCart 3.0 на LAMP сервер Debian GNU/Linux»
+
+Виконав: ст. гр. ПЗПІ-23-6 Веренич Георгій
+Перевірив: ст. викладач кафедри ПІ Сокорчук Ігор Петрович
+
+                                       Харків 2026
+
+1 ІСТОРІЯ ЗМІН
+
+Таблиця 1 – Історія змін звіту
+    № | Дата | Версія звіту | Опис змін та виправлень
+    1 | 26.12.2026 | 0.1 | Написано сценарій install-lamp.sh, розгорнуто LAMP та OpenCart
+    2 | 26.12.2026 | 0.2 | Пройдено майстер інсталяції, видалено каталог install
+    3 | 26.12.2026 | 0.3 | Виправлено обробник PHP: запити передаються до PHP-FPM, а не до mod_php
+    4 | 26.12.2026 | 1.0 | Додано відповіді, висновки та програмний код
+
+2 МЕТА РОБОТИ ТА ВИХІДНІ УМОВИ
+
+Отримати практичні навички адміністрування Linux-систем, налаштування вебсервера Apache, СУБД та інтерпретатора PHP (стек LAMP), а також автоматизації розгортання вебсистем на прикладі CMS OpenCart 3.0.
+Роботу виконано у віртуальній машині Debian GNU/Linux 12 на комп’ютері з процесором Apple (arm64). Методичні вказівки дозволяють Debian 10 або новішу версію. Архітектура та версія системи вплинули на частину кроків, відмінності зведено в таблиці.
+
+Таблиця 2 – Відмінності від методичних вказівок
+    Крок | У вказівках | Виконано | Причина
+    СУБД | mysql-server з репозиторію MySQL | MariaDB 10.11 | Репозиторій repo.mysql.com для Debian не містить пакетів arm64
+    PHP 7.3 | Пакети Debian | Репозиторій packages.sury.org | У Debian 12 версії 7.3 немає
+    Права на базу | ALL ON *.* для localhost і % | ALL ON opencart.* для localhost | Магазину достатньо доступу до власної бази
+    Захист СУБД | mysql_secure_installation | Ті самі дії командами SQL | Сценарій виконується без запитань
+    php7.3-pear | Встановлюється | Пропущено | Пакета з такою назвою немає, OpenCart його не потребує
+    mod_php | Увімкнено разом із FPM | Вимкнено | Поки він увімкнений, PHP-FPM не використовується
+
+3 ПОРЯДОК ВИКОНАННЯ РОБОТИ
+
+3.1 Автоматизоване встановлення
+
+Кроки 1–5 вказівок зібрано у сценарій install-lamp.sh, повний текст наведено в додатку Б. Він зупиняється на першій помилці, приймає пароль бази через змінну середовища та може виконуватися повторно. Пароль для навчального стенда взято з методичних вказівок.
+
+    verenych74@lima-debian-lab2:~$ grep PRETTY_NAME /etc/os-release; uname -m
+    PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"
+    aarch64
+Рисунок 1 – Операційна система та архітектура
+
+    verenych74@lima-debian-lab2:~$ sudo DB_PASSWORD='Lv-2026DevOps' bash /tmp/install-lamp.sh > /tmp/install.log 2>&1; echo "код завершення: $?"
+    код завершення: 0
+    verenych74@lima-debian-lab2:~$ grep '^==' /tmp/install.log
+    == 1. Система та залежності
+    == 2. СУБД (MariaDB: пакетів mysql-server для arm64 немає)
+    == 3. Apache2
+    == 4. PHP 7.3 (репозиторій packages.sury.org)
+    == 5. OpenCart
+    == Готово. Далі: http://<IP>/opencart/install/index.php
+Рисунок 2 – Виконання сценарію встановлення
+
+    verenych74@lima-debian-lab2:~$ systemctl is-active mariadb apache2 php7.3-fpm
+    active
+    active
+    active
+    verenych74@lima-debian-lab2:~$ systemctl is-enabled mariadb apache2 php7.3-fpm
+    enabled
+    enabled
+    enabled
+Рисунок 3 – Служби працюють і запускаються разом із системою
+
+3.2 СУБД
+
+Після встановлення видалено анонімних користувачів і тестову базу, створено базу opencart у кодуванні utf8 та користувача Lv-2026DevOps.
+
+    verenych74@lima-debian-lab2:~$ systemctl status mariadb --no-pager | head -n 12
+    ● mariadb.service - MariaDB 10.11.19 database server
+         Loaded: loaded (/lib/systemd/system/mariadb.service; enabled; preset: enabled)
+         Active: active (running) since Sat 2026-12-26 07:43:58 CET; 13s ago
+           Docs: man:mariadbd(8)
+                 https://mariadb.com/docs/server/server-management/starting-and-stopping-mariadb/systemd
+       Main PID: 2372 (mariadbd)
+         Status: "Taking your SQL requests now..."
+          Tasks: 14 (limit: 15063)
+         Memory: 110.5M
+            CPU: 52ms
+         CGroup: /system.slice/mariadb.service
+                 └─2372 /usr/sbin/mariadbd
+    verenych74@lima-debian-lab2:~$ mariadb -u 'Lv-2026DevOps' -p'Lv-2026DevOps' -e 'SELECT VERSION(); SHOW DATABASES; SHOW GRANTS;'
+    VERSION()
+    10.11.19-MariaDB-0+deb12u1
+    Database
+    information_schema
+    opencart
+    Grants for Lv-2026DevOps@localhost
+    GRANT USAGE ON *.* TO `Lv-2026DevOps`@`localhost` IDENTIFIED BY PASSWORD '*9D551EB7E7FE8325A934F8B3B041F0E692D5866B'
+    GRANT ALL PRIVILEGES ON `opencart`.* TO `Lv-2026DevOps`@`localhost`
+Рисунок 4 – Стан служби MariaDB, список баз і права користувача
+
+Команда SHOW GRANTS підтверджує, що користувач має повні права лише на базу opencart.
+
+3.3 Вебсервер Apache2
+
+Перед зміною конфігурації створено її резервну копію з датою в назві. Значення AllowOverride змінено на All, щоб діяли файли .htaccess, також увімкнено модуль rewrite.
+
+    verenych74@lima-debian-lab2:~$ systemctl status apache2 --no-pager | head -n 12
+    ● apache2.service - The Apache HTTP Server
+         Loaded: loaded (/lib/systemd/system/apache2.service; enabled; preset: enabled)
+         Active: active (running) since Sat 2026-12-26 07:44:10 CET; 1s ago
+           Docs: https://httpd.apache.org/docs/2.4/
+        Process: 21342 ExecStart=/usr/sbin/apachectl start (code=exited, status=0/SUCCESS)
+       Main PID: 21347 (apache2)
+          Tasks: 6 (limit: 2282)
+         Memory: 16.2M
+            CPU: 20ms
+         CGroup: /system.slice/apache2.service
+                 ├─21347 /usr/sbin/apache2 -k start
+                 ├─21349 /usr/sbin/apache2 -k start
+    verenych74@lima-debian-lab2:~$ sudo apache2ctl configtest
+    AH00558: apache2: Could not reliably determine the server's fully qualified domain name, using fe80::5055:55ff:fe32:d4d9%eth0. Set the 'ServerName' directive globally to suppress this message
+    Syntax OK
+    verenych74@lima-debian-lab2:~$ grep -n AllowOverride /etc/apache2/apache2.conf
+    161:	AllowOverride All
+    166:	AllowOverride All
+    172:	AllowOverride All
+    178:#	AllowOverride All
+    186:# for additional configuration directives.  See also the AllowOverride
+Рисунок 5 – Стан служби Apache2 та директива AllowOverride
+
+3.4 PHP 7.3 і PHP-FPM
+
+    verenych74@lima-debian-lab2:~$ php -v
+    PHP 7.3.33-47+debsuryorg12.1+1 (cli) (built: Dec 15 2026 20:08:16) ( NTS )
+    Copyright (c) 1997-2018 The PHP Group
+    Zend Engine v3.3.33, Copyright (c) 1998-2018 Zend Technologies
+        with Zend OPcache v7.3.33-47+debsuryorg12.1+1, Copyright (c) 1999-2018, by Zend Technologies
+    verenych74@lima-debian-lab2:~$ php -m | grep -E '^(curl|gd|mbstring|mcrypt|mysqli|openssl|zip|zlib)$'
+    curl
+    gd
+    mbstring
+    mcrypt
+    mysqli
+    openssl
+    zip
+    zlib
+    verenych74@lima-debian-lab2:~$ apache2ctl -M 2>/dev/null | grep -E 'proxy_fcgi|setenvif|php7'
+     php7_module (shared)
+     proxy_fcgi_module (shared)
+     setenvif_module (shared)
+Рисунок 6 – Версія PHP та потрібні розширення
+
+Після виконання всіх кроків вказівок перевірено, хто насправді обробляє сторінки. Функція php_sapi_name() повернула apache2handler, тобто працював вбудований модуль, а PHP-FPM простоював: файл php7.3-fpm.conf діє лише тоді, коли модуль mod_php не завантажено. Після команди a2dismod php7.3 відповідь змінилася на fpm-fcgi. Виправлення внесено до сценарію.
+
+    verenych74@lima-debian-lab2:~$ echo '<?php echo php_sapi_name(), " ", PHP_VERSION, PHP_EOL;' | sudo tee /var/www/html/sapi.php
+    <?php echo php_sapi_name(), " ", PHP_VERSION, PHP_EOL;
+    verenych74@lima-debian-lab2:~$ curl -s http://localhost/sapi.php
+    apache2handler 7.3.33-47+debsuryorg12.1+1
+    verenych74@lima-debian-lab2:~$ sudo a2dismod php7.3
+    Module php7.3 disabled.
+    To activate the new configuration, you need to run:
+      systemctl restart apache2
+    verenych74@lima-debian-lab2:~$ sudo systemctl restart apache2
+    verenych74@lima-debian-lab2:~$ curl -s http://localhost/sapi.php
+    fpm-fcgi 7.3.33-47+debsuryorg12.1+1
+    verenych74@lima-debian-lab2:~$ sudo rm /var/www/html/sapi.php
+    verenych74@lima-debian-lab2:~$ apache2ctl -M 2>/dev/null | grep -E 'proxy_fcgi|setenvif|php7'
+     proxy_fcgi_module (shared)
+     setenvif_module (shared)
+    verenych74@lima-debian-lab2:~$ systemctl is-active apache2 php7.3-fpm
+    active
+    active
+    verenych74@lima-debian-lab2:~$ curl -s -o /dev/null -w '%{http_code}\n' http://localhost/opencart/
+    200
+Рисунок 7 – Обробник PHP до та після вимкнення mod_php
+
+3.5 OpenCart
+
+Архів OpenCart 3.0.3.8 завантажено з GitHub і розпаковано в /var/www/html/opencart. Конфігураційні файли створено з шаблонів, власником призначено www-data.
+
+    verenych74@lima-debian-lab2:~$ ls -l /var/www/html/opencart
+    total 32
+    drwxr-xr-x 6 www-data www-data 4096 Dec 26 07:44 admin
+    drwxr-xr-x 6 www-data www-data 4096 Dec 26 07:44 catalog
+    -rwxr-xr-x 1 www-data www-data    0 Dec 26 07:44 config-dist.php
+    -rwxr-xr-x 1 www-data www-data    0 Dec 26 07:44 config.php
+    drwxr-xr-x 5 www-data www-data 4096 Dec 26 07:44 image
+    -rwxr-xr-x 1 www-data www-data  293 Dec 26 07:44 index.php
+    drwxr-xr-x 6 www-data www-data 4096 Dec 26 07:44 install
+    -rwxr-xr-x 1 www-data www-data  418 Dec 26 07:44 php.ini
+    -rwxr-xr-x 1 www-data www-data  345 Dec 26 07:44 robots.txt
+    drwxr-xr-x 7 www-data www-data 4096 Dec 26 07:44 system
+    verenych74@lima-debian-lab2:~$ ip -4 address | grep 'inet '
+        inet 127.0.0.1/8 scope host lo
+        inet 192.168.5.15/24 metric 200 brd 192.168.5.255 scope global dynamic eth0
+    verenych74@lima-debian-lab2:~$ curl -s -o /dev/null -w '%{http_code}\n' http://localhost/opencart/install/index.php
+    200
+Рисунок 8 – Файли OpenCart, адреса сервера та відповідь інсталятора
+
+Порт 80 віртуальної машини переспрямовано на порт 8088 основної системи, тому в браузері відкрито адресу http://localhost:8088/opencart/install/index.php.
+
+    [зображення подано у звіті PDF]
+Рисунок 9 – Майстер інсталяції, крок 1: ліцензія
+
+    [зображення подано у звіті PDF]
+Рисунок 10 – Майстер інсталяції, крок 2: перевірка сервера
+
+Усі вимоги до версії PHP, розширень і прав доступу виконано.
+
+    [зображення подано у звіті PDF]
+Рисунок 11 – Майстер інсталяції, крок 3: параметри бази та адміністратора
+
+    [зображення подано у звіті PDF]
+Рисунок 12 – Майстер інсталяції, крок 4: завершення
+
+3.6 Завершальні дії
+
+Сценарій finish-opencart.sh видаляє каталог install, переносить службові файли за межі вебкаталогу та закриває config.php від сторонніх користувачів системи.
+
+    verenych74@lima-debian-lab2:~$ sudo bash /tmp/finish-opencart.sh; echo "код завершення: $?"
+    код завершення: 0
+    verenych74@lima-debian-lab2:~$ sudo ls /var/www/html/opencart
+    admin
+    catalog
+    config-dist.php
+    config.php
+    image
+    index.php
+    php.ini
+    robots.txt
+    system
+    verenych74@lima-debian-lab2:~$ sudo grep DIR_STORAGE /var/www/html/opencart/config.php | head -n 1
+    define('DIR_STORAGE', '/var/www/opencart-storage/');
+    verenych74@lima-debian-lab2:~$ sudo stat -c '%a %U:%G %n' /var/www/html/opencart/config.php
+    640 www-data:www-data /var/www/html/opencart/config.php
+    verenych74@lima-debian-lab2:~$ for u in / /admin/ /install/index.php /config.php; do printf '%s %s\n' "$(curl -s -o /dev/null -w '%{http_code}' http://localhost/opencart$u)" "$u"; done
+    200 /
+    200 /admin/
+    404 /install/index.php
+    200 /config.php
+Рисунок 13 – Видалення інсталятора та перевірка адрес
+
+Головна сторінка й панель адміністратора відповідають кодом 200, адреса інсталятора кодом 404. Файл config.php сервер виконує, а не показує, тому пароль бази у відповідь не потрапляє.
+
+    verenych74@lima-debian-lab2:~$ mariadb -u 'Lv-2026DevOps' -p'Lv-2026DevOps' opencart -e "SELECT COUNT(*) AS tables_total FROM information_schema.tables WHERE table_schema='opencart'; SELECT COUNT(*) AS products FROM oc_product;"
+    tables_total
+    136
+    products
+    19
+Рисунок 14 – Таблиці та товари в базі opencart
+
+    [зображення подано у звіті PDF]
+Рисунок 15 – Головна сторінка магазину
+
+    [зображення подано у звіті PDF]
+Рисунок 16 – Сторінка товару
+
+    [зображення подано у звіті PDF]
+Рисунок 17 – Панель адміністрування після входу
+
+4 ВІДПОВІДІ НА КОНТРОЛЬНІ ПИТАННЯ
+
+1. Що таке стек LAMP і з яких основних компонентів він складається?
+Це набір вільного програмного забезпечення для вебсерверів: операційна система Linux, HTTP-сервер Apache, СУБД MySQL або MariaDB та мова PHP. Apache приймає запит, PHP виконує програму, СУБД зберігає дані.
+
+2. У чому полягає різниця між PHP як модулем Apache та режимом PHP-FPM?
+Модуль libapache2-mod-php завантажує інтерпретатор у кожен процес Apache, навіть якщо той віддає лише зображення. PHP-FPM працює окремою службою з власним пулом процесів, Apache звертається до неї через FastCGI. Завдяки цьому статичні файли віддаються з меншими витратами пам’яті, PHP перезапускається окремо, а для різних сайтів можна задати різних користувачів.
+
+3. За що відповідає директива AllowOverride All?
+Вона дозволяє файлам .htaccess у каталогах сайту змінювати налаштування Apache: перезапис адрес, обмеження доступу, сторінки помилок. Без неї .htaccess ігнорується. Недолік у тому, що сервер шукає ці файли під час кожного запиту.
+
+4. Навіщо змінювати права власності каталогу CMS на користувача www-data?
+Від імені www-data працюють Apache і PHP. CMS записує конфігурацію, кеш і завантажені зображення, тому цьому користувачу потрібен дозвіл на запис. Інакше довелося б відкрити запис для всіх, а це небезпечно.
+
+5. Чому важливо видаляти каталог install/ після завершення інсталяції?
+Інсталятор доступний без пароля. Стороння людина могла б запустити його повторно, під’єднати магазин до власної бази та отримати права адміністратора.
+
+6. Які SQL-команди використовуються для створення користувача та надання йому повних прав на конкретну БД?
+CREATE USER 'user'@'localhost' IDENTIFIED BY 'пароль'; та GRANT ALL PRIVILEGES ON opencart.* TO 'user'@'localhost'; Запис opencart.* обмежує права однією базою, на відміну від *.*.
+
+5 ВИСНОВКИ
+
+Розгорнуто працюючий інтернет-магазин OpenCart 3.0.3.8 на Debian 12 з Apache, MariaDB та PHP 7.3. Магазин і панель адміністратора відкриваються, у базі створено 136 таблиць і 19 демонстраційних товарів.
+Встановлення автоматизовано двома сценаріями Bash, тому сервер можна відтворити однією командою. Під час перевірки з’ясовано, що одночасне ввімкнення mod_php і PHP-FPM лишає FPM без роботи. Помітити це за станом служб неможливо: обидві активні, відмінність видно лише за способом обробки запиту.
+Версії PHP 7.3 та OpenCart 3.0 застарілі й підходять для навчального стенда. Для справжнього магазину потрібні версії, які ще отримують оновлення безпеки.
+
+6 ВИКОРИСТАНІ ДЖЕРЕЛА
+
+1. OpenCart Documentation. URL: https://docs.opencart.com/ (дата звернення: 26.12.2026).
+2. Apache HTTP Server Version 2.4 Documentation. URL: https://httpd.apache.org/docs/2.4/ (дата звернення: 26.12.2026).
+3. PHP Manual: FastCGI Process Manager (FPM). URL: https://www.php.net/manual/en/install.fpm.php (дата звернення: 26.12.2026).
+4. MariaDB Documentation. URL: https://mariadb.com/docs/ (дата звернення: 26.12.2026).
+
+ДОДАТОК А
+Відеозапис
+
+Відеозапис доповіді: [ПОСИЛАННЯ НА ВІДЕО]
+Хронологічний опис відеозапису:
+00:00 – тема, середовище та відмінності від вказівок
+01:00 – сценарій install-lamp.sh
+02:30 – стан служб, база та обробник PHP
+04:30 – магазин: головна сторінка, товар, кошик
+06:00 – панель адміністратора та видалений інсталятор
+07:00 – висновки
+
+ДОДАТОК Б
+Програмний код
+
+GitHub репозиторій: https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii/tree/main/Lab2/pzpi-23-6-verenych-heorhii-lab2
+
+Б.1 Сценарій встановлення LAMP та OpenCart
+https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii/blob/main/Lab2/pzpi-23-6-verenych-heorhii-lab2/install-lamp.sh
+
+     1  #!/usr/bin/env bash
+     2  # Розгортання LAMP і OpenCart 3.0.3.8 на Debian GNU/Linux 12 (arm64).
+     3  # Запуск: sudo DB_PASSWORD='...' ./install-lamp.sh
+     4  set -euo pipefail
+     5  export DEBIAN_FRONTEND=noninteractive
+     6  DB_NAME=opencart
+     7  DB_USER=${DB_USER:-Lv-2026DevOps}
+     8  : "${DB_PASSWORD:?Задайте DB_PASSWORD}"
+     9  WORK=/root/opencart_install
+    10  WEB=/var/www/html/opencart
+    11  OC=3.0.3.8
+    12  
+    13  echo '== 1. Система та залежності'
+    14  apt-get update -q
+    15  apt-get upgrade -yq
+    16  apt-get install -yq lsb-release ca-certificates apt-transport-https gnupg2 zlib1g unzip curl wget
+    17  mkdir -p "$WORK" && cd "$WORK"
+    18  
+    19  echo '== 2. СУБД (MariaDB: пакетів mysql-server для arm64 немає)'
+    20  apt-get install -yq mariadb-server
+    21  systemctl enable --now mariadb.service
+    22  mariadb <<SQL
+    23  ALTER USER 'root'@'localhost' IDENTIFIED VIA unix_socket OR mysql_native_password USING PASSWORD('${DB_PASSWORD}');
+    24  DELETE FROM mysql.global_priv WHERE User='';
+    25  DROP DATABASE IF EXISTS test;
+    26  CREATE USER IF NOT EXISTS '${DB_USER}'@'localhost' IDENTIFIED BY '${DB_PASSWORD}';
+    27  GRANT ALL PRIVILEGES ON ${DB_NAME}.* TO '${DB_USER}'@'localhost';
+    28  CREATE DATABASE IF NOT EXISTS ${DB_NAME} CHARACTER SET utf8 COLLATE utf8_bin;
+    29  FLUSH PRIVILEGES;
+    30  SQL
+    31  
+    32  echo '== 3. Apache2'
+    33  apt-get install -yq apache2 apache2-utils
+    34  systemctl enable apache2
+    35  cp /etc/apache2/apache2.conf "/etc/apache2/apache2.conf-$(date +%y%m%d%H%M)"
+    36  sed -i 's/AllowOverride None/AllowOverride All/g' /etc/apache2/apache2.conf
+    37  
+    38  echo '== 4. PHP 7.3 (репозиторій packages.sury.org)'
+    39  curl -fsSLo /usr/share/keyrings/sury-php.gpg https://packages.sury.org/php/apt.gpg
+    40  echo "deb [signed-by=/usr/share/keyrings/sury-php.gpg] https://packages.sury.org/php/ $(lsb_release -sc) main" > /etc/apt/sources.list.d/sury-php.list
+    41  apt-get update -q
+    42  apt-get install -yq php7.3 php7.3-common php7.3-cli php7.3-fpm php7.3-opcache php7.3-gd php7.3-mysql \
+    43    php7.3-curl php7.3-intl php7.3-xsl php7.3-mbstring php7.3-zip php7.3-bcmath php7.3-soap php7.3-ldap \
+    44    php7.3-odbc php7.3-xml php7.3-xmlrpc php7.3-snmp php7.3-mcrypt libapache2-mod-php7.3
+    45  a2enmod proxy_fcgi setenvif rewrite
+    46  a2enconf php7.3-fpm
+    47  # Поки ввімкнено mod_php, Apache не передає запити до PHP-FPM
+    48  a2dismod php7.3
+    49  systemctl enable --now php7.3-fpm
+    50  systemctl restart apache2
+    51  
+    52  echo '== 5. OpenCart'
+    53  wget -cq "https://github.com/opencart/opencart/releases/download/${OC}/opencart-${OC}.zip"
+    54  unzip -qo "opencart-${OC}.zip" -d src
+    55  UP=$(find src -maxdepth 2 -type d -name 'upload*' | head -n 1)
+    56  if [ ! -d "$WEB" ]; then cp -r "$UP" "$WEB"; fi
+    57  cp -n "$WEB/config-dist.php" "$WEB/config.php"
+    58  cp -n "$WEB/admin/config-dist.php" "$WEB/admin/config.php"
+    59  chown -R www-data:www-data "$WEB"
+    60  chmod -R 755 "$WEB"
+    61  apt-get autoremove -yq
+    62  echo '== Готово. Далі: http://<IP>/opencart/install/index.php'
+
+Б.2 Завершальні дії після вебінсталяції
+https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii/blob/main/Lab2/pzpi-23-6-verenych-heorhii-lab2/finish-opencart.sh
+
+     1  #!/usr/bin/env bash
+     2  # Завершальні дії після вебінсталяції OpenCart. Запуск: sudo ./finish-opencart.sh
+     3  set -euo pipefail
+     4  WEB=/var/www/html/opencart
+     5  STORAGE=/var/www/opencart-storage
+     6  
+     7  # Каталог інсталятора дозволяє перевстановити магазин, тому його видаляють
+     8  rm -rf "$WEB/install"
+     9  
+    10  # Службові файли (сесії, журнали, кеш) виносяться за межі вебкаталогу
+    11  if [ -d "$WEB/system/storage" ]; then
+    12    mv "$WEB/system/storage" "$STORAGE"
+    13    sed -i "s#^define('DIR_STORAGE'.*#define('DIR_STORAGE', '$STORAGE/');#" "$WEB/config.php" "$WEB/admin/config.php"
+    14  fi
+    15  
+    16  # Конфігурацію з паролем бази читає лише вебсервер
+    17  chown -R www-data:www-data "$WEB" "$STORAGE"
+    18  chmod 640 "$WEB/config.php" "$WEB/admin/config.php"
+

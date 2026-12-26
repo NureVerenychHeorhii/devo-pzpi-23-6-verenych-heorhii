@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Лабораторна робота №3</title>
+  <style>
+    body { font: 18px/1.5 system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1rem; }
+    dt { font-weight: 600; }
+    dd { margin: 0 0 .75rem; }
+  </style>
+</head>
+<body>
+  <h1>Вебсервер Apache2 у контейнері Alpine</h1>
+  <dl>
+    <dt>Студент</dt><dd>Веренич Георгій Едуардович</dd>
+    <dt>Група</dt><dd>ПЗПІ-23-6</dd>
+    <dt>Стан вебсервера</dt><dd id="status">перевіряється…</dd>
+  </dl>
+  <script>
+    fetch('/', { method: 'HEAD', cache: 'no-store' })
+      .then(r => { status_(`працює, код відповіді ${r.status}, сервер ${r.headers.get('Server')}`); })
+      .catch(() => { status_('не відповідає'); });
+    function status_(text) { document.getElementById('status').textContent = text; }
+  </script>
+</body>
+</html>

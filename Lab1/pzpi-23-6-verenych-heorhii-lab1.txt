@@ -1,0 +1,394 @@
+                  Харківський національний університет радіоелектроніки
+                               Факультет комп’ютерних наук
+                               Кафедра програмної інженерії
+
+                                           ЗВІТ
+                                до лабораторної роботи № 1
+                             з дисципліни «Технології DevOps»
+на тему: «Робота з CLI, файловою системою, процесами та користувачами у Debian GNU/Linux»
+
+Виконав: ст. гр. ПЗПІ-23-6 Веренич Георгій
+Перевірив: ст. викладач кафедри ПІ Сокорчук Ігор Петрович
+
+                                       Харків 2026
+
+1 ІСТОРІЯ ЗМІН
+
+Таблиця 1 – Історія змін звіту
+    № | Дата | Версія звіту | Опис змін та виправлень
+    1 | 26.12.2026 | 0.1 | Виконано завдання 1–4 у віртуальній машині, збережено вивід команд
+    2 | 26.12.2026 | 0.2 | Описано хід роботи, додано відповіді на контрольні запитання
+    3 | 26.12.2026 | 1.0 | Додано висновки, джерела та програмний код
+
+2 МЕТА РОБОТИ
+
+Засвоїти базові та поглиблені навички адміністрування ОС Debian GNU/Linux через інтерфейс командного рядка: навігацію у файловій системі, керування правами доступу, контроль процесів, налаштування користувачів і груп для середовищ, у яких розгортають програмне забезпечення.
+
+3 КОРОТКІ ТЕОРЕТИЧНІ ВІДОМОСТІ
+
+Файлова система Linux є єдиним деревом із коренем /. За стандартом FHS у /etc зберігають конфігурацію, у /var змінні дані та журнали, у /home домашні каталоги, у /tmp тимчасові файли.
+Кожен файл має власника, групу та три набори прав: для власника, групи та інших. Права записують числом (r = 4, w = 2, x = 1) або символами. Для каталогу право x означає можливість увійти до нього, а r дає змогу переглянути список файлів.
+Оператор > перезаписує файл виводом команди, >> дописує вивід у кінець, а конвеєр | передає вивід однієї команди на вхід іншої. Процес має ідентифікатор PID, керують ним сигналами, які надсилає команда kill.
+
+4 ПОРЯДОК ВИКОНАННЯ РОБОТИ
+
+4.1 Практичне середовище
+
+Роботу виконано у віртуальній машині з Debian GNU/Linux 12 (Bookworm), яку запущено на macOS засобом Lima. Архітектура процесора arm64, виділено 2 ядра та 2 ГБ пам’яті. Ім’я вузла lima-debian-lab1.
+
+    verenych74@lima-debian-lab1:~$ cat /etc/os-release | head -4
+    PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"
+    NAME="Debian GNU/Linux"
+    VERSION_ID="12"
+    VERSION="12 (bookworm)"
+    verenych74@lima-debian-lab1:~$ uname -srm
+    Linux 6.1.0-59-cloud-arm64 aarch64
+Рисунок 1 – Версія операційної системи та ядра
+
+4.2 Файлова система та текстові дані
+
+У домашньому каталозі створено каталоги app, logs і config, файл app.conf записано через перенаправлення. Команда grep із ключем -E шукає рядки, у яких є хоча б одне зі слів debug або production. Файл журналу app.log створено командою touch, щоб символьне посилання не вказувало на неіснуючий об’єкт.
+
+Команди завдання 1:
+
+    mkdir -p ~/devops_lab/app ~/devops_lab/logs ~/devops_lab/config
+    cat > ~/devops_lab/config/app.conf <<'EOF'
+    ENVIRONMENT=production
+    PORT=8080
+    LOG_LEVEL=debug
+    MAX_CONNECTIONS=100
+    EOF
+    grep -E 'debug|production' ~/devops_lab/config/app.conf
+    cp ~/devops_lab/config/app.conf ~/devops_lab/app/app.conf.bak
+    touch ~/devops_lab/logs/app.log
+    ln -s ~/devops_lab/logs/app.log ~/devops_lab/app.log
+    ls -lR ~/devops_lab
+
+    verenych74@lima-debian-lab1:~$ mkdir -p ~/devops_lab/app ~/devops_lab/logs ~/devops_lab/config
+    verenych74@lima-debian-lab1:~$ cat > ~/devops_lab/config/app.conf <<'EOF'
+    ENVIRONMENT=production
+    PORT=8080
+    LOG_LEVEL=debug
+    MAX_CONNECTIONS=100
+    EOF
+    verenych74@lima-debian-lab1:~$ grep -E 'debug|production' ~/devops_lab/config/app.conf
+    ENVIRONMENT=production
+    LOG_LEVEL=debug
+    verenych74@lima-debian-lab1:~$ cp ~/devops_lab/config/app.conf ~/devops_lab/app/app.conf.bak
+    verenych74@lima-debian-lab1:~$ touch ~/devops_lab/logs/app.log
+    verenych74@lima-debian-lab1:~$ ln -s ~/devops_lab/logs/app.log ~/devops_lab/app.log
+    verenych74@lima-debian-lab1:~$ ls -lR ~/devops_lab
+    /home/verenych74.guest/devops_lab:
+    total 12
+    drwxr-xr-x 2 verenych74 verenych74 4096 Dec 26 07:41 app
+    lrwxrwxrwx 1 verenych74 verenych74   46 Dec 26 07:41 app.log -> /home/verenych74.guest/devops_lab/logs/app.log
+    drwxr-xr-x 2 verenych74 verenych74 4096 Dec 26 07:41 config
+    drwxr-xr-x 2 verenych74 verenych74 4096 Dec 26 07:41 logs
+    
+    /home/verenych74.guest/devops_lab/app:
+    total 4
+    -rw-r--r-- 1 verenych74 verenych74 69 Dec 26 07:41 app.conf.bak
+    
+    /home/verenych74.guest/devops_lab/config:
+    total 4
+    -rw-r--r-- 1 verenych74 verenych74 69 Dec 26 07:41 app.conf
+    
+    /home/verenych74.guest/devops_lab/logs:
+    total 0
+    -rw-r--r-- 1 verenych74 verenych74 0 Dec 26 07:41 app.log
+Рисунок 2 – Створення структури каталогів, пошук grep і символьне посилання
+
+Команда grep знайшла два рядки: ENVIRONMENT=production і LOG_LEVEL=debug. У списку файлів перша літера l та стрілка показують, що app.log є символьним посиланням на logs/app.log.
+
+4.3 Користувачі, групи та права доступу
+
+Команди завдання 2:
+
+    sudo groupadd --system devops_team
+    sudo useradd --create-home --shell /bin/bash devuser
+    sudo usermod --append --groups devops_team devuser
+    sudo chown -R devuser:devops_team ~/devops_lab
+    sudo chmod 750 ~/devops_lab            # числова форма
+    sudo chmod u=rwx,g=rx,o= ~/devops_lab  # символьна форма
+    stat -c '%a %A %U:%G %n' ~/devops_lab
+
+    verenych74@lima-debian-lab1:~$ sudo groupadd --system devops_team
+    verenych74@lima-debian-lab1:~$ sudo useradd --create-home --shell /bin/bash devuser
+    verenych74@lima-debian-lab1:~$ sudo usermod --append --groups devops_team devuser
+    verenych74@lima-debian-lab1:~$ getent group devops_team
+    devops_team:x:994:devuser
+    verenych74@lima-debian-lab1:~$ id devuser
+    uid=1000(devuser) gid=1001(devuser) groups=1001(devuser),994(devops_team)
+    verenych74@lima-debian-lab1:~$ getent passwd devuser
+    devuser:x:1000:1001::/home/devuser:/bin/bash
+Рисунок 3 – Створення групи devops_team і користувача devuser
+
+Ключ --append у команді usermod обов’язковий: без нього користувач втратив би всі інші додаткові групи. Ідентифікатор групи 994 менший за 1000, бо групу створено як системну.
+
+    verenych74@lima-debian-lab1:~$ sudo chown -R devuser:devops_team ~/devops_lab
+    verenych74@lima-debian-lab1:~$ sudo chmod 750 ~/devops_lab
+    verenych74@lima-debian-lab1:~$ stat -c '%a %A %U:%G %n' ~/devops_lab
+    750 drwxr-x--- devuser:devops_team /home/verenych74.guest/devops_lab
+    verenych74@lima-debian-lab1:~$ sudo chmod u=rwx,g=rx,o= ~/devops_lab
+    verenych74@lima-debian-lab1:~$ stat -c '%a %A %U:%G %n' ~/devops_lab
+    750 drwxr-x--- devuser:devops_team /home/verenych74.guest/devops_lab
+    verenych74@lima-debian-lab1:~$ ls ~/devops_lab
+    ls: cannot open directory '/home/verenych74.guest/devops_lab': Permission denied
+    verenych74@lima-debian-lab1:~$ sudo ls -l ~/devops_lab
+    total 12
+    drwxr-xr-x 2 devuser devops_team 4096 Dec 26 07:41 app
+    lrwxrwxrwx 1 devuser devops_team   46 Dec 26 07:41 app.log -> /home/verenych74.guest/devops_lab/logs/app.log
+    drwxr-xr-x 2 devuser devops_team 4096 Dec 26 07:41 config
+    drwxr-xr-x 2 devuser devops_team 4096 Dec 26 07:41 logs
+Рисунок 4 – Зміна власника та прав доступу двома формами запису
+
+Обидві форми chmod дали той самий результат: 750, або drwxr-x---. Після цього мій звичайний користувач не є ні власником, ні членом групи devops_team, тому команда ls без sudo повертає Permission denied. Це підтверджує, що для інших прав справді немає.
+
+4.4 Моніторинг процесів і керування ними
+
+Фоновий процес запущено від імені devuser, бо запис до каталогу logs тепер дозволено лише власнику. Щоб devuser міг дійти до каталогу, домашньому каталогу додано право проходу командою chmod o+x. Команда nohup і символ & від’єднують процес від термінала.
+
+Команди завдання 3:
+
+    sudo -u devuser bash -c "nohup bash -c 'while true; do
+      date \"+%F %T\" >> $HOME/devops_lab/logs/timestamp.log; sleep 5
+    done' >/dev/null 2>&1 &"
+    pgrep -u devuser -af 'while true'
+    ps aux | grep '[w]hile true'
+    top -b -n 1 -o %MEM | head -n 20
+    sudo kill -15 "$PID"
+
+    verenych74@lima-debian-lab1:~$ chmod o+x ~
+    verenych74@lima-debian-lab1:~$ sudo -u devuser bash -c "nohup bash -c 'while true; do date \"+%F %T\" >> $HOME/devops_lab/logs/timestamp.log; sleep 5; done' >/dev/null 2>&1 &"
+    verenych74@lima-debian-lab1:~$ sleep 16
+    verenych74@lima-debian-lab1:~$ pgrep -u devuser -af 'while true'
+    6543 bash -c while true; do date "+%F %T" >> /home/verenych74.guest/devops_lab/logs/timestamp.log; sleep 5; done
+    verenych74@lima-debian-lab1:~$ ps aux | grep '[w]hile true'
+    devuser     6543  0.0  0.1   4192  2784 ?        S    07:41   0:00 bash -c while true; do date "+%F %T" >> /home/verenych74.guest/devops_lab/logs/timestamp.log; sleep 5; done
+    verenych74@lima-debian-lab1:~$ sudo cat ~/devops_lab/logs/timestamp.log
+    2026-12-26 07:41:24
+    2026-12-26 07:41:29
+    2026-12-26 07:41:34
+    2026-12-26 07:41:39
+Рисунок 5 – Фоновий процес, пошук його PID та файл timestamp.log
+
+Обидві утиліти, pgrep і ps aux, показали PID 6543. Квадратні дужки в шаблоні '[w]hile true' потрібні, щоб grep не знаходив сам себе. Записи у файлі йдуть рівно через 5 секунд.
+
+    verenych74@lima-debian-lab1:~$ top -b -n 1 -o %MEM | head -n 20
+    top - 07:41:40 up 1 min,  0 user,  load average: 0.21, 0.09, 0.03
+    Tasks:  94 total,   1 running,  93 sleeping,   0 stopped,   0 zombie
+    %Cpu(s):  0.0 us,  0.0 sy,  0.0 ni,100.0 id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st 
+    MiB Mem :   1984.0 total,    346.5 free,    267.5 used,   1456.0 buff/cache     
+    MiB Swap:      0.0 total,      0.0 free,      0.0 used.   1716.4 avail Mem 
+    
+        PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND
+       6165 verenyc+  20   0 1311176  45164  34448 S   0.0   2.2   0:00.05 buildki+
+       6334 verenyc+  20   0 1314668  39692  29656 S   0.0   2.0   0:00.00 contain+
+       6046 verenyc+  20   0 1296628  39672  27052 S   0.0   2.0   0:00.08 contain+
+        763 root      20   0 1348168  35772  13320 S   0.0   1.8   0:00.07 lima-gu+
+       6004 verenyc+  20   0 1281556  28100  12644 S   0.0   1.4   0:00.00 rootles+
+       6017 verenyc+  20   0 1281300  24132  11108 S   0.0   1.2   0:00.00 exe
+        450 root      20   0   28948  18048   9768 S   0.0   0.9   0:00.01 unatten+
+          1 root      20   0  103104  11692   8480 S   0.0   0.6   0:00.30 systemd
+        246 root      20   0   33756  11492   8296 S   0.0   0.6   0:00.04 systemd+
+        593 systemd+  20   0   21208  11196   8964 S   0.0   0.6   0:00.01 systemd+
+        699 verenyc+  20   0   19588  10332   8468 S   0.0   0.5   0:00.16 systemd
+        812 root      20   0   19212   9836   8308 S   0.0   0.5   0:00.00 sshd
+        447 root      20   0   16280   8876   7572 S   0.0   0.4   0:00.00 sshd
+Рисунок 6 – Утиліта top, процеси відсортовано за використанням пам’яті
+
+Ключ -o %MEM сортує процеси за оперативною пам’яттю. Найбільше, 2,2 %, займає служба збирання образів, яку разом із containerd встановила програма Lima.
+
+    verenych74@lima-debian-lab1:~$ PID=$(pgrep -u devuser -f 'while true' | head -n 1); echo "PID=$PID"
+    PID=6543
+    verenych74@lima-debian-lab1:~$ sudo kill -15 "$PID"
+    verenych74@lima-debian-lab1:~$ sleep 1
+    verenych74@lima-debian-lab1:~$ pgrep -u devuser -f 'while true' || echo 'процес завершено сигналом SIGTERM'
+    процес завершено сигналом SIGTERM
+    verenych74@lima-debian-lab1:~$ if pgrep -u devuser -f 'while true' >/dev/null; then sudo pkill -9 -u devuser -f 'while true'; else echo 'SIGKILL не потрібен'; fi
+    SIGKILL не потрібен
+Рисунок 7 – Завершення процесу сигналом SIGTERM
+
+Процес завершився після SIGTERM, тому SIGKILL не знадобився. Перевірку записано так, щоб сигнал 9 надсилався лише тоді, коли процес ще працює.
+
+4.5 Конвеєри та системні журнали
+
+Команди завдання 4:
+
+    sudo journalctl -u ssh --no-pager | tail -n 20
+    sudo journalctl -p err -b --no-pager | tail -n 20
+    sudo find /etc -type f -name '*.conf' | wc -l
+
+    verenych74@lima-debian-lab1:~$ sudo journalctl -u ssh --no-pager | tail -n 20
+    Dec 26 07:40:28 lima-debian-lab1 systemd[1]: Starting ssh.service - OpenBSD Secure Shell server...
+    Dec 26 07:40:28 lima-debian-lab1 sshd[447]: Server listening on 0.0.0.0 port 22.
+    Dec 26 07:40:28 lima-debian-lab1 sshd[447]: Server listening on :: port 22.
+    Dec 26 07:40:28 lima-debian-lab1 systemd[1]: Started ssh.service - OpenBSD Secure Shell server.
+    Dec 26 07:40:28 lima-debian-lab1 systemd[1]: Reloading ssh.service - OpenBSD Secure Shell server...
+    Dec 26 07:40:28 lima-debian-lab1 sshd[447]: Received SIGHUP; restarting.
+    Dec 26 07:40:28 lima-debian-lab1 sshd[447]: Server listening on 0.0.0.0 port 22.
+    Dec 26 07:40:28 lima-debian-lab1 sshd[447]: Server listening on :: port 22.
+    Dec 26 07:40:28 lima-debian-lab1 systemd[1]: Reloaded ssh.service - OpenBSD Secure Shell server.
+    Dec 26 07:40:28 lima-debian-lab1 sshd[703]: Accepted publickey for verenych74 from 192.168.5.2 port 26516 ssh2: ED25519 SHA256:0RxcZwD7HIkIWDAMETWnKu38rMrS5aZszgaPY8duRCU
+    Dec 26 07:40:28 lima-debian-lab1 sshd[703]: pam_unix(sshd:session): session opened for user verenych74(uid=501) by (uid=0)
+    Dec 26 07:40:28 lima-debian-lab1 sshd[703]: pam_env(sshd:session): deprecated reading of user environment enabled
+    Dec 26 07:40:28 lima-debian-lab1 sshd[703]: pam_unix(sshd:session): session closed for user verenych74
+    Dec 26 07:40:28 lima-debian-lab1 sshd[798]: Accepted publickey for verenych74 from 192.168.5.2 port 34300 ssh2: ED25519 SHA256:0RxcZwD7HIkIWDAMETWnKu38rMrS5aZszgaPY8duRCU
+    Dec 26 07:40:28 lima-debian-lab1 sshd[798]: pam_unix(sshd:session): session opened for user verenych74(uid=501) by (uid=0)
+    Dec 26 07:40:28 lima-debian-lab1 sshd[798]: pam_env(sshd:session): deprecated reading of user environment enabled
+    Dec 26 07:40:28 lima-debian-lab1 sshd[798]: pam_unix(sshd:session): session closed for user verenych74
+    Dec 26 07:40:28 lima-debian-lab1 sshd[812]: Accepted publickey for verenych74 from 192.168.5.2 port 49433 ssh2: ED25519 SHA256:0RxcZwD7HIkIWDAMETWnKu38rMrS5aZszgaPY8duRCU
+    Dec 26 07:40:28 lima-debian-lab1 sshd[812]: pam_unix(sshd:session): session opened for user verenych74(uid=501) by (uid=0)
+    Dec 26 07:40:29 lima-debian-lab1 sshd[812]: pam_env(sshd:session): deprecated reading of user environment enabled
+Рисунок 8 – Останні 20 записів журналу служби SSH
+
+    verenych74@lima-debian-lab1:~$ sudo journalctl -p err -b --no-pager | tail -n 20
+    Dec 26 07:40:28 lima-debian-lab1 sshd[451]: error: kex_exchange_identification: Connection closed by remote host
+Рисунок 9 – Записи з рівнем помилки від моменту завантаження системи
+
+    verenych74@lima-debian-lab1:~$ sudo find /etc -type f -name '*.conf' | wc -l
+    53
+Рисунок 10 – Кількість файлів .conf у каталозі /etc
+
+За час роботи системи зафіксовано одну помилку: клієнт закрив з’єднання SSH до обміну ключами. Вона виникла під час запуску машини, коли Lima перевіряла, чи відповідає порт. У каталозі /etc знайдено 53 файли з розширенням .conf.
+
+5 ВІДПОВІДІ НА КОНТРОЛЬНІ ЗАПИТАННЯ
+
+1. У чому полягає відмінність між жорсткими та символьними посиланнями у Linux?
+Жорстке посилання є ще одним іменем того самого індексного вузла (inode). Дані існують, доки лишається хоча б одне ім’я, але таке посилання не можна створити на каталог або на файл з іншої файлової системи. Символьне посилання є окремим файлом зі шляхом до цілі. Воно працює між файловими системами та з каталогами, проте стає непрацездатним, якщо ціль видалити або перемістити.
+
+2. Які значення маски umask необхідно встановити, щоб новостворені файли мали права 640?
+Нові файли створюються з базовими правами 666, маска прибирає з них зайві біти. Для прав 640 підходить umask 027: власник отримує rw-, група r--, інші нічого. Каталоги з цією маскою матимуть права 750.
+
+3. Чим відрізняється дія сигналів SIGKILL (9) та SIGTERM (15)?
+SIGTERM просить процес завершитися. Програма може перехопити його, закрити файли, дописати дані та звільнити ресурси. SIGKILL виконує ядро, перехопити або проігнорувати його неможливо, тому процес зникає негайно й може лишити незавершені записи. Спочатку надсилають SIGTERM, а SIGKILL застосовують, лише якщо процес не реагує.
+
+4. Яке призначення директорій /var/log та /etc у контексті адміністрування серверних додатків?
+У /etc зберігають конфігурацію системи та служб, наприклад /etc/ssh/sshd_config. Її резервують і тримають під контролем версій. У /var/log накопичуються журнали, за якими шукають причини збоїв. Вони постійно ростуть, тому для них налаштовують ротацію.
+
+5. Як передати stderr у файл разом із stdout?
+Потрібно спершу спрямувати stdout у файл, а потім stderr туди ж: команда > файл 2>&1. У bash є коротка форма: команда &> файл. Порядок важливий: запис 2>&1 > файл лишив би помилки на екрані.
+
+6 ВИСНОВКИ
+
+У роботі підготовлено каталог проєкту на сервері Debian 12, створено окремого користувача та групу й обмежено доступ до каталогу правами 750. Перевірка показала, що сторонній користувач отримує відмову.
+Відпрацьовано повний цикл роботи з процесом: запуск у фоні, пошук PID двома способами, перегляд споживання пам’яті та коректне завершення сигналом SIGTERM. За допомогою конвеєрів проаналізовано системний журнал і підраховано конфігураційні файли.
+Найкорисніше спостереження: права на каталог проєкту не діють окремо від прав на батьківські каталоги. Користувач devuser володів каталогом devops_lab, але без права проходу через домашній каталог писати в нього не міг.
+
+7 ВИКОРИСТАНІ ДЖЕРЕЛА
+
+1. Hertzog R., Mas R. The Debian Administrator’s Handbook. URL: https://debian-handbook.info/ (дата звернення: 26.12.2026).
+2. Debian Reference. URL: https://www.debian.org/doc/manuals/debian-reference/ (дата звернення: 26.12.2026).
+3. Linux man-pages online. URL: https://man7.org/linux/man-pages/ (дата звернення: 26.12.2026).
+4. Shotts W. The Linux Command Line: A Complete Introduction. 2nd ed. San Francisco : No Starch Press, 2019. 504 p.
+
+ДОДАТОК А
+Відеозапис
+
+Відеозапис доповіді: [ПОСИЛАННЯ НА ВІДЕО]
+Хронологічний опис відеозапису:
+00:00 – тема, мета та середовище
+00:50 – каталоги, app.conf, grep і символьне посилання
+02:20 – користувач, група та права 750
+04:00 – фоновий процес, пошук PID, top і завершення
+06:00 – журнал SSH і підрахунок файлів .conf
+07:00 – висновки
+
+ДОДАТОК Б
+Слайди презентації
+
+    [зображення подано у звіті PDF]
+Рисунок Б.1 – Слайд 1
+
+    [зображення подано у звіті PDF]
+Рисунок Б.2 – Слайд 2
+
+    [зображення подано у звіті PDF]
+Рисунок Б.3 – Слайд 3
+
+    [зображення подано у звіті PDF]
+Рисунок Б.4 – Слайд 4
+
+    [зображення подано у звіті PDF]
+Рисунок Б.5 – Слайд 5
+
+    [зображення подано у звіті PDF]
+Рисунок Б.6 – Слайд 6
+
+    [зображення подано у звіті PDF]
+Рисунок Б.7 – Слайд 7
+
+ДОДАТОК В
+Програмний код
+
+GitHub репозиторій: https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii/tree/main/Lab1/pzpi-23-6-verenych-heorhii-lab1
+
+В.1 Усі команди роботи одним сценарієм
+https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii/blob/main/Lab1/pzpi-23-6-verenych-heorhii-lab1/lab1.sh
+
+     1  #!/usr/bin/env bash
+     2  # Лабораторна робота №1: команди в порядку виконання (Debian 12).
+     3  # Сценарій створює групу devops_team і користувача devuser, запускати в навчальній ВМ.
+     4  
+     5  # --- 00 system
+     6  cat /etc/os-release | head -4
+     7  uname -srm
+     8  
+     9  # --- 01 tree
+    10  mkdir -p ~/devops_lab/app ~/devops_lab/logs ~/devops_lab/config
+    11  cat > ~/devops_lab/config/app.conf <<'EOF'
+    12  ENVIRONMENT=production
+    13  PORT=8080
+    14  LOG_LEVEL=debug
+    15  MAX_CONNECTIONS=100
+    16  EOF
+    17  grep -E 'debug|production' ~/devops_lab/config/app.conf
+    18  cp ~/devops_lab/config/app.conf ~/devops_lab/app/app.conf.bak
+    19  touch ~/devops_lab/logs/app.log
+    20  ln -s ~/devops_lab/logs/app.log ~/devops_lab/app.log
+    21  ls -lR ~/devops_lab
+    22  
+    23  # --- 02 users
+    24  sudo groupadd --system devops_team
+    25  sudo useradd --create-home --shell /bin/bash devuser
+    26  sudo usermod --append --groups devops_team devuser
+    27  getent group devops_team
+    28  id devuser
+    29  getent passwd devuser
+    30  
+    31  # --- 03 perms
+    32  sudo chown -R devuser:devops_team ~/devops_lab
+    33  sudo chmod 750 ~/devops_lab
+    34  stat -c '%a %A %U:%G %n' ~/devops_lab
+    35  sudo chmod u=rwx,g=rx,o= ~/devops_lab
+    36  stat -c '%a %A %U:%G %n' ~/devops_lab
+    37  ls ~/devops_lab
+    38  sudo ls -l ~/devops_lab
+    39  
+    40  # --- 04 process
+    41  chmod o+x ~
+    42  sudo -u devuser bash -c "nohup bash -c 'while true; do date \"+%F %T\" >> $HOME/devops_lab/logs/timestamp.log; sleep 5; done' >/dev/null 2>&1 &"
+    43  sleep 16
+    44  pgrep -u devuser -af 'while true'
+    45  ps aux | grep '[w]hile true'
+    46  sudo cat ~/devops_lab/logs/timestamp.log
+    47  
+    48  # --- 05 top
+    49  top -b -n 1 -o %MEM | head -n 20
+    50  
+    51  # --- 06 kill
+    52  PID=$(pgrep -u devuser -f 'while true' | head -n 1); echo "PID=$PID"
+    53  sudo kill -15 "$PID"
+    54  sleep 1
+    55  pgrep -u devuser -f 'while true' || echo 'процес завершено сигналом SIGTERM'
+    56  if pgrep -u devuser -f 'while true' >/dev/null; then sudo pkill -9 -u devuser -f 'while true'; else echo 'SIGKILL не потрібен'; fi
+    57  
+    58  # --- 07 journal
+    59  sudo journalctl -u ssh --no-pager | tail -n 20
+    60  
+    61  # --- 08 errors
+    62  sudo journalctl -p err -b --no-pager | tail -n 20
+    63  
+    64  # --- 09 conf
+    65  sudo find /etc -type f -name '*.conf' | wc -l
+

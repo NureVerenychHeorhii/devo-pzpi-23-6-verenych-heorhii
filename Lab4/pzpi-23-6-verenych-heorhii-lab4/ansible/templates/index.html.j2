@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head><meta charset="utf-8"><title>{{ app_domain }}</title>
+<style>body { font: 18px/1.5 system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1rem; }</style></head>
+<body>
+  <h1>Сервер налаштовано через Ansible</h1>
+  <p>Домен: {{ app_domain }}. Вузол: {{ inventory_hostname }}, {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}.</p>
+  <p>Сторінку віддає контейнер Docker, запит до нього передав Nginx.</p>
+  <p>Веренич Георгій, ПЗПІ-23-6, лабораторна робота №4</p>
+</body>
+</html>
