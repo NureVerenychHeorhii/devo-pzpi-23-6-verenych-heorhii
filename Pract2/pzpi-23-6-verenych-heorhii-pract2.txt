@@ -1,0 +1,486 @@
+                  Харківський національний університет радіоелектроніки
+                               Факультет комп’ютерних наук
+                               Кафедра програмної інженерії
+
+                                           ЗВІТ
+                               до практичного завдання № 2
+                             з дисципліни «Технології DevOps»
+на тему: «Проєктування CI/CD конвеєра та стратегії розгортання для агрегатора фінансових новин та аналітики»
+
+Виконав: ст. гр. ПЗПІ-23-6 Веренич Георгій
+Перевірив: ст. викладач кафедри ПІ Сокорчук Ігор Петрович
+
+                                       Харків 2026
+
+1 ІСТОРІЯ ЗМІН
+
+Таблиця 1 – Історія змін звіту
+    № | Дата | Версія звіту | Опис змін та виправлень
+    1 | 26.12.2026 | 0.1 | Проаналізовано варіант 19, накреслено схему конвеєра
+    2 | 26.12.2026 | 0.2 | Написано ci-cd.yml, обрано стратегію розгортання
+    3 | 26.12.2026 | 0.3 | Створено прототип Blue-Green і перевірено відкочування
+    4 | 26.12.2026 | 1.0 | Додано відповіді, висновки, слайди та програмний код
+
+2 ЗАВДАННЯ
+
+Спроєктувати конвеєр безперервної інтеграції та доставки для заданої системи, обрати й обґрунтувати стратегію розгортання, описати перевірку стану та автоматичне відкочування.
+Варіант 19: «Агрегатор фінансових новин та аналітики». Технології: PHP (Symfony), MySQL, Elasticsearch. Особливості: швидке оновлення функцій і сильна залежність від кешу. Перед подачею реального трафіку на новий контейнер потрібно прогріти кеш (Warm-up).
+
+3 ОПИС ВИКОНАНОЇ РОБОТИ
+
+3.1 Схема конвеєра
+
+    [зображення подано у звіті PDF]
+Рисунок 1 – Схема CI/CD конвеєра
+
+Перевірки стилю та модульні тести виконуються одночасно, щоб розробник швидше отримав відповідь. Образ збирається лише після успіху всіх перевірок. Для pull request образ збирається без публікації, у реєстр потрапляють тільки образи з гілки main.
+
+Таблиця 2 – Етапи, завдання та кроки конвеєра
+    Етап (Stage) | Завдання (Job) | Основні кроки (Steps) | Умова зупинки
+    CI | lint | composer validate, php-cs-fixer, lint:yaml, lint:container | Порушення стилю або помилка конфігурації
+    CI | unit-tests | PHPUnit, збереження звіту покриття | Хоча б один тест не пройшов
+    CI | static-analysis | Сканування SonarQube, очікування Quality Gate | Quality Gate не пройдено
+    CI | build-image | Збирання образу, вхід до Docker Hub, публікація | Помилка збирання або публікації
+    CD | deploy-staging | Запуск deploy.sh на сервері staging | Невдала перевірка, прогрів або нагляд
+    CD | integration-tests | Запити до API разом із MySQL та Elasticsearch | Помилка сценарію
+    CD | deploy-production | Підтвердження людиною, deploy.sh | Невдала перевірка, прогрів або нагляд
+    CD | health-check | Запити до /health через публічну адресу | Немає відповіді 200 після 10 повторів
+
+3.2 Вибір інструмента
+
+Таблиця 3 – Порівняння інструментів CI/CD
+    Критерій | GitHub Actions | GitLab CI | Jenkins
+    Відтворюваність | Чисте середовище для кожного завдання, опис у Git | Те саме, завдання в контейнерах | Залежить від налаштування агентів і версій плагінів
+    Безпека | Секрети для окремих середовищ, підтвердження випуску, OIDC | Захищені змінні та середовища, OIDC | Захист сервера та плагінів лежить на команді
+    Супровід | Не потрібен для хмарних виконавців | Не потрібен у хмарній версії | Потрібен власний сервер
+    Зв’язок із репозиторієм | Вбудований | Потрібне перенесення або дзеркало | Через плагіни
+
+Обрано GitHub Actions: репозиторій уже розміщено на GitHub, кожне завдання виконується на чистій машині, а правила середовищ дають змогу вимагати підтвердження перед випуском. Ризик становлять сторонні дії, тому в реальному проєкті їхні версії потрібно фіксувати за SHA коміту.
+
+3.3 Секрети та змінні середовища
+
+Таблиця 4 – Секрети та змінні
+    Назва | Тип | Де зберігається | Призначення
+    DOCKER_HUB_TOKEN | Секрет | Репозиторій | Публікація образу, токен лише з правом запису образів
+    SONAR_TOKEN | Секрет | Репозиторій | Надсилання результатів до SonarQube
+    DEPLOY_SSH_KEY | Секрет | Середовища staging і production, різні ключі | Вхід користувача deployer на сервер
+    DB_PASSWORD | Секрет | Сервер, передається контейнеру під час запуску | Доступ застосунку до MySQL
+    DEPLOY_HOST, BASE_URL | Змінна | Середовище | Адреси серверів
+    DEPLOY_KNOWN_HOSTS | Змінна | Середовище | Ключ сервера, захист від підміни
+    KUBE_CONFIG | Не потрібна | – | Знадобиться після переходу на Kubernetes
+
+Секрети не записують у код, образ або журнал. Завдання, яке не розгортає застосунок, не має доступу до секретів середовища production. Дозволи токена GitHub обмежено читанням репозиторію.
+
+3.4 Порівняння стратегій розгортання
+
+Таблиця 5 – Порівняння стратегій розгортання
+    Критерій | Rolling Update | Blue-Green | Canary
+    Витрати на ресурси | Низькі | Високі (2x) | Середні
+    Швидкість відкочування | Повільна | Миттєва | Швидка
+    Простій | 0 | 0 | 0
+    Складність | Низька | Середня | Висока
+    Прогрів кешу | Окремо для кожної репліки, дві версії працюють разом | Повністю до подачі трафіку | Частковий, перші користувачі потрапляють на холодний кеш
+
+3.5 Обґрунтування вибору
+
+Для агрегатора новин обрано Blue-Green. Нове середовище запускається поряд зі старим, тому його кеш можна заповнити без участі користувачів. Після перемикання вони одразу отримують швидкі сторінки, а база та Elasticsearch не зазнають різкого навантаження.
+Друга причина: функції оновлюються часто, тож помилкові випуски ймовірні. Повернення на попередню версію зводиться до зміни однієї адреси в Nginx, а кеш попередньої версії ще теплий.
+Недоліком є подвійні ресурси. Вони потрібні лише для контейнерів застосунку, бо MySQL та Elasticsearch спільні, а стару версію зупиняють після періоду спостереження. Canary дала б точніший контроль, але потребує розподілу трафіку та порівняння метрик двох версій.
+
+    [зображення подано у звіті PDF]
+Рисунок 2 – Схема розгортання Blue-Green
+
+Через спільну базу міграції виконують у два кроки. Спочатку додають нові поля, сумісні зі старою версією, а застарілі видаляють лише в наступному випуску. Ключі кешу містять номер версії, щоб версії не читали дані одна одної.
+
+3.6 Алгоритм перевірки стану та прогріву кешу
+
+  1) запустити контейнер нової версії поряд з активним, без трафіку;
+  2) звертатися до /health раз на секунду, не більше ніж 10 разів. Код 200 означає, що застосунок запущено, а MySQL та Elasticsearch доступні;
+  3) якщо коду 200 немає, видалити новий контейнер і завершити розгортання з помилкою, трафік не перемикати;
+  4) викликати /warmup: у Symfony це cache:warmup і заповнення кешу головної сторінки, популярних рубрик і котирувань;
+  5) переконатися, що головна сторінка віддається з кешу;
+  6) змінити адресу в Nginx, перевірити конфігурацію та перечитати її без розриву з’єднань.
+
+3.7 Автоматичне відкочування
+
+Після перемикання сценарій спостерігає за новою версією. Відкочування починається, якщо виконано хоча б одну умову: отримано відповідь 5xx або більше ніж 10 % запитів тривають понад 300 мс. Тоді Nginx повертається на попередній колір, новий контейнер зупиняється, а завдання конвеєра завершується з помилкою. Зупинений контейнер зберігається, щоб переглянути його журнали.
+У реальній системі рішення приймають за метриками балансувальника за кілька хвилин, наприклад частка 5xx понад 1 % або 95-й перцентиль затримки понад 500 мс.
+
+3.8 Перевірка на прототипі
+
+Щоб перевірити алгоритм, створено прототип у Docker: спрощений застосунок на PHP з адресами /health і /warmup, Nginx та сценарій deploy.sh. Він імітує поведінку системи, справжні Symfony, MySQL та Elasticsearch у ньому не запускаються. Файл ci-cd.yml є проєктним рішенням, на GitHub він не виконувався.
+
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract2$ ./deploy.sh news:v1
+    07:51:31  активний: немає, розгортається: blue, образ: news:v1
+    07:51:33  /health: {"status":"ok","version":"v1","cache":"cold"}
+    07:51:33  кеш прогріто, перша сторінка віддається з кешу
+    07:51:34  трафік перемкнено на blue
+    07:51:37  нагляд: запитів 20, помилок 5xx 0, повільніших за 300 мс 0
+    07:51:37  успіх: активний blue
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract2$ curl -si http://localhost:8090/ | grep -E 'HTTP|X-C|page'
+    HTTP/1.1 200 OK
+    X-Cache: HIT
+    X-Color: blue
+    {"page":"news","version":"v1","cache":"HIT"}
+Рисунок 3 – Перше розгортання версії v1
+
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract2$ ( for i in $(seq 60); do curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8090/; sleep 0.1; done | sort | uniq -c > live/responses.txt ) &
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract2$ ./deploy.sh news:v2
+    07:51:37  активний: blue, розгортається: green, образ: news:v2
+    07:51:37  /health: {"status":"ok","version":"v2","cache":"cold"}
+    07:51:37  кеш прогріто, перша сторінка віддається з кешу
+    07:51:38  трафік перемкнено на green
+    07:51:41  нагляд: запитів 20, помилок 5xx 0, повільніших за 300 мс 0
+    07:51:41  успіх: активний green, попередній blue лишається запущеним для відкочування
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract2$ wait; echo 'відповіді клієнтам під час перемикання:'; cat live/responses.txt
+    відповіді клієнтам під час перемикання:
+      60 200
+Рисунок 4 – Оновлення до v2 під постійним потоком запитів
+
+Під час перемикання надіслано 60 запитів, на всі отримано код 200, отже простою не було.
+
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract2$ HEALTH_TRIES=3 APP_BROKEN=health ./deploy.sh news:v3; echo "код завершення: $?"
+    07:51:44  активний: green, розгортається: blue, образ: news:v3
+    07:51:47  ПОМИЛКА: /health не відповів 200 за 3 спроб, трафік не перемикався
+    код завершення: 1
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract2$ curl -s http://localhost:8090/
+    {"page":"news","version":"v2","cache":"HIT"}
+Рисунок 5 – Версія v3 не проходить перевірку /health
+
+Трафік не перемикався, користувачі й далі отримують v2.
+
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract2$ APP_BROKEN=runtime ./deploy.sh news:v3; echo "код завершення: $?"
+    07:51:47  активний: green, розгортається: blue, образ: news:v3
+    07:51:47  /health: {"status":"ok","version":"v3","cache":"cold"}
+    07:51:48  кеш прогріто, перша сторінка віддається з кешу
+    07:51:49  трафік перемкнено на blue
+    07:51:51  нагляд: запитів 20, помилок 5xx 16, повільніших за 300 мс 0
+    07:51:51  ВІДКОЧУВАННЯ: трафік повернуто на green
+    код завершення: 1
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract2$ curl -si http://localhost:8090/ | grep -E 'HTTP|X-C|page'
+    HTTP/1.1 200 OK
+    X-Cache: HIT
+    X-Color: green
+    {"page":"news","version":"v2","cache":"HIT"}
+Рисунок 6 – Автоматичне відкочування через помилки 5xx
+
+Версія v3 пройшла перевірку, але під навантаженням почала повертати код 500. Сценарій зафіксував 16 помилок із 20 запитів і повернув трафік на v2. Це показує, що самої перевірки /health недостатньо, потрібен ще й нагляд після перемикання.
+
+4 ВІДПОВІДІ НА КОНТРОЛЬНІ ЗАПИТАННЯ
+
+1. У чому різниця між Continuous Delivery та Continuous Deployment?
+У разі Continuous Delivery кожна зміна після перевірок готова до випуску, але рішення про випуск приймає людина. Continuous Deployment випускає її автоматично. У цьому конвеєрі застосовано Continuous Delivery, бо production потребує підтвердження.
+
+2. Чим Blue-Green відрізняється від Canary?
+Blue-Green перемикає весь трафік одразу між двома повними середовищами. Canary спершу спрямовує на нову версію малу частку користувачів і поступово її збільшує. У Canary помилка зачіпає менше людей, у Blue-Green простіше перемикання та відкочування.
+
+3. Що таке Health Check?
+Це автоматична перевірка того, чи може екземпляр застосунку обслуговувати запити. Зазвичай балансувальник або оркестратор звертається до /health і за кодом відповіді вирішує, чи передавати трафік. Розрізняють перевірку, що процес живий, і перевірку, що він готовий приймати запити.
+
+4. Як безпечно зберігати секрети в CI/CD?
+У сховищі секретів платформи або в окремій системі, наприклад HashiCorp Vault. Доступ дають лише потрібним завданням і середовищам, права токенів обмежують, а самі токени регулярно змінюють. Краще використовувати короткочасні облікові дані через OIDC. Секрети не зберігають у Git, шарах образу та журналах.
+
+5 ВИСНОВКИ
+
+Спроєктовано конвеєр із восьми завдань, який перевіряє код, збирає один образ і проводить його через staging до production. Для агрегатора фінансових новин обрано Blue-Green, бо ця стратегія дає змогу прогріти кеш до подачі трафіку та миттєво повернутися до попередньої версії.
+Прототип підтвердив алгоритм: перемикання відбулося без простою, версія зі збоєм /health не отримала трафіку, а версія з помилками 5xx була автоматично відкочена.
+
+6 ВИКОРИСТАНІ ДЖЕРЕЛА
+
+1. GitHub Actions documentation. URL: https://docs.github.com/en/actions (дата звернення: 26.12.2026).
+2. Fowler M. BlueGreenDeployment. URL: https://martinfowler.com/bliki/BlueGreenDeployment.html (дата звернення: 26.12.2026).
+3. Symfony Documentation: Cache. URL: https://symfony.com/doc/current/cache.html (дата звернення: 26.12.2026).
+4. SonarQube Documentation. URL: https://docs.sonarsource.com/ (дата звернення: 26.12.2026).
+5. Humble J., Farley D. Continuous Delivery: Reliable Software Releases through Build, Test, and Deployment Automation. Boston : Addison-Wesley, 2010. 512 p.
+
+ДОДАТОК А
+Відеозапис
+
+Відеозапис доповіді: [ПОСИЛАННЯ НА ВІДЕО]
+Хронологічний опис відеозапису:
+00:00 – тема та вимоги варіанта 19
+01:00 – схема конвеєра
+02:30 – порівняння стратегій і вибір
+04:00 – перевірка стану та прогрів кешу
+05:00 – демонстрація перемикання та відкочування
+07:00 – висновки
+
+ДОДАТОК Б
+Слайди презентації
+
+    [зображення подано у звіті PDF]
+Рисунок Б.1 – Слайд 1
+
+    [зображення подано у звіті PDF]
+Рисунок Б.2 – Слайд 2
+
+    [зображення подано у звіті PDF]
+Рисунок Б.3 – Слайд 3
+
+    [зображення подано у звіті PDF]
+Рисунок Б.4 – Слайд 4
+
+    [зображення подано у звіті PDF]
+Рисунок Б.5 – Слайд 5
+
+    [зображення подано у звіті PDF]
+Рисунок Б.6 – Слайд 6
+
+    [зображення подано у звіті PDF]
+Рисунок Б.7 – Слайд 7
+
+ДОДАТОК В
+Програмний код
+
+GitHub репозиторій: https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii/tree/main/Pract2/pzpi-23-6-verenych-heorhii-pract2
+
+В.1 Конвеєр ci-cd.yml
+https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii/blob/main/Pract2/pzpi-23-6-verenych-heorhii-pract2/.github/workflows/ci-cd.yml
+
+      1  # Конвеєр агрегатора фінансових новин (Symfony, MySQL, Elasticsearch).
+      2  # GitHub запускає лише файли з кореневого .github/workflows, тут подано проєктне рішення.
+      3  name: ci-cd
+      4  
+      5  on:
+      6    pull_request:
+      7      branches: [main]
+      8    push:
+      9      branches: [main]
+     10  
+     11  permissions:
+     12    contents: read
+     13  
+     14  concurrency:
+     15    group: ci-cd-${{ github.ref }}
+     16    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+     17  
+     18  env:
+     19    IMAGE: docker.io/finnews/app
+     20  
+     21  jobs:
+     22    # ---------- CI ----------
+     23    lint:
+     24      runs-on: ubuntu-24.04
+     25      steps:
+     26        - uses: actions/checkout@v4
+     27        - uses: shivammathur/setup-php@v2
+     28          with: { php-version: "8.4", tools: composer }
+     29        - run: composer install --no-interaction --prefer-dist
+     30        - run: composer validate --strict
+     31        - run: vendor/bin/php-cs-fixer fix --dry-run --diff
+     32        - run: php bin/console lint:yaml config --parse-tags
+     33        - run: php bin/console lint:container
+     34  
+     35    unit-tests:
+     36      runs-on: ubuntu-24.04
+     37      steps:
+     38        - uses: actions/checkout@v4
+     39        - uses: shivammathur/setup-php@v2
+     40          with: { php-version: "8.4", tools: composer, coverage: xdebug }
+     41        - run: composer install --no-interaction --prefer-dist
+     42        - run: vendor/bin/phpunit --testsuite unit --coverage-clover coverage.xml
+     43        - uses: actions/upload-artifact@v4
+     44          with: { name: coverage, path: coverage.xml }
+     45  
+     46    static-analysis:
+     47      needs: unit-tests
+     48      runs-on: ubuntu-24.04
+     49      steps:
+     50        - uses: actions/checkout@v4
+     51          with: { fetch-depth: 0 }
+     52        - uses: actions/download-artifact@v4
+     53          with: { name: coverage }
+     54        - uses: SonarSource/sonarqube-scan-action@v5
+     55          env:
+     56            SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+     57            SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
+     58        - uses: SonarSource/sonarqube-quality-gate-action@v1
+     59          timeout-minutes: 5
+     60          env:
+     61            SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+     62  
+     63    build-image:
+     64      needs: [lint, unit-tests, static-analysis]
+     65      runs-on: ubuntu-24.04
+     66      outputs:
+     67        tag: ${{ github.sha }}
+     68      steps:
+     69        - uses: actions/checkout@v4
+     70        - uses: docker/setup-buildx-action@v3
+     71        - if: github.event_name == 'push'
+     72          uses: docker/login-action@v3
+     73          with:
+     74            username: ${{ vars.DOCKER_HUB_USER }}
+     75            password: ${{ secrets.DOCKER_HUB_TOKEN }}
+     76        - uses: docker/build-push-action@v6
+     77          with:
+     78            push: ${{ github.event_name == 'push' }}
+     79            tags: ${{ env.IMAGE }}:${{ github.sha }}
+     80            cache-from: type=gha
+     81            cache-to: type=gha,mode=max
+     82  
+     83    # ---------- CD, лише для main ----------
+     84    deploy-staging:
+     85      if: github.event_name == 'push'
+     86      needs: build-image
+     87      runs-on: ubuntu-24.04
+     88      environment: staging
+     89      env: &deploy_env
+     90        HOST: ${{ vars.DEPLOY_HOST }}
+     91        TAG: ${{ needs.build-image.outputs.tag }}
+     92        SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+     93        KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+     94      steps: &deploy_steps
+     95        - name: Prepare SSH
+     96          run: |
+     97            install -m 700 -d ~/.ssh
+     98            printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+     99            chmod 600 ~/.ssh/id_ed25519
+    100            printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+    101        - name: Blue-Green deploy (health check, warm-up, switch, watch, rollback)
+    102          run: ssh "deployer@$HOST" "cd /opt/finnews && ./deploy.sh '$IMAGE:$TAG'"
+    103  
+    104    integration-tests:
+    105      needs: deploy-staging
+    106      runs-on: ubuntu-24.04
+    107      environment: staging
+    108      steps:
+    109        - uses: actions/checkout@v4
+    110        - uses: shivammathur/setup-php@v2
+    111          with: { php-version: "8.4", tools: composer }
+    112        - run: composer install --no-interaction --prefer-dist
+    113        - run: vendor/bin/phpunit --testsuite integration
+    114          env:
+    115            BASE_URL: ${{ vars.BASE_URL }}
+    116  
+    117    deploy-production:
+    118      needs: [build-image, integration-tests]
+    119      runs-on: ubuntu-24.04
+    120      environment: production        # правило середовища вимагає підтвердження людиною
+    121      env: *deploy_env
+    122      steps: *deploy_steps
+    123  
+    124    health-check:
+    125      needs: deploy-production
+    126      runs-on: ubuntu-24.04
+    127      environment: production
+    128      steps:
+    129        - run: curl --fail --silent --retry 10 --retry-delay 3 --retry-all-errors "${{ vars.BASE_URL }}/health"
+
+В.2 Сценарій розгортання deploy.sh
+https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii/blob/main/Pract2/pzpi-23-6-verenych-heorhii-pract2/deploy.sh
+
+     1  #!/usr/bin/env bash
+     2  # Розгортання Blue-Green: перевірка, прогрів кешу, перемикання, нагляд і відкочування.
+     3  # Використання: ./deploy.sh <образ:тег>
+     4  set -euo pipefail
+     5  cd "$(dirname "$0")"
+     6  IMAGE=${1:?Вкажіть образ, наприклад news:v2}
+     7  NET=news-net; PROXY=news-proxy; LIVE=$PWD/live
+     8  HEALTH_TRIES=${HEALTH_TRIES:-10}      # спроб перевірки /health, пауза 1 с
+     9  WATCH_REQUESTS=${WATCH_REQUESTS:-20}  # запитів після перемикання
+    10  MAX_LATENCY_MS=${MAX_LATENCY_MS:-300}
+    11  log() { printf '%s  %s\n' "$(date +%T)" "$*"; }
+    12  inside() { docker exec "$PROXY" wget -q -T 3 -O - "$1"; }
+    13  
+    14  switch_to() {  # $1: колір, на який іде трафік
+    15    printf 'upstream news { server news-%s:8000; }\nmap "" $color { default %s; }\n' "$1" "$1" > "$LIVE/upstream.conf"
+    16    docker exec "$PROXY" nginx -t -q && docker exec "$PROXY" nginx -s reload 2>/dev/null
+    17    echo "$1" > "$LIVE/active"
+    18  }
+    19  
+    20  mkdir -p "$LIVE"; docker network inspect "$NET" >/dev/null 2>&1 || docker network create "$NET" >/dev/null
+    21  OLD=$(cat "$LIVE/active" 2>/dev/null || true)
+    22  NEW=blue; [ "$OLD" = blue ] && NEW=green
+    23  log "активний: ${OLD:-немає}, розгортається: $NEW, образ: $IMAGE"
+    24  
+    25  docker rm -f "news-$NEW" >/dev/null 2>&1 || true
+    26  docker run -d --name "news-$NEW" --network "$NET" ${APP_BROKEN:+-e APP_BROKEN=$APP_BROKEN} -e APP_VERSION="${IMAGE#*:}" "$IMAGE" >/dev/null
+    27  if ! docker inspect "$PROXY" >/dev/null 2>&1; then
+    28    printf 'upstream news { server news-%s:8000; }\nmap "" $color { default %s; }\n' "$NEW" "$NEW" > "$LIVE/upstream.conf"
+    29    docker run -d --name "$PROXY" --network "$NET" -p 8090:80 -v "$PWD/nginx:/etc/nginx/conf.d:ro" -v "$LIVE:/etc/nginx/live:ro" nginx:alpine >/dev/null 2>&1; sleep 1
+    30  fi
+    31  
+    32  ok=; for i in $(seq "$HEALTH_TRIES"); do
+    33    if inside "http://news-$NEW:8000/health" >/dev/null 2>&1; then ok=1; break; fi; sleep 1
+    34  done
+    35  if [ -z "$ok" ]; then
+    36    log "ПОМИЛКА: /health не відповів 200 за $HEALTH_TRIES спроб, трафік не перемикався"
+    37    docker rm -f "news-$NEW" >/dev/null; exit 1
+    38  fi
+    39  log "/health: $(inside "http://news-$NEW:8000/health")"
+    40  
+    41  inside "http://news-$NEW:8000/warmup" >/dev/null
+    42  inside "http://news-$NEW:8000/" | grep -q '"cache":"HIT"' || { log "ПОМИЛКА: кеш не прогрівся"; docker rm -f "news-$NEW" >/dev/null; exit 1; }
+    43  log "кеш прогріто, перша сторінка віддається з кешу"
+    44  
+    45  switch_to "$NEW"; sleep 1; log "трафік перемкнено на $NEW"
+    46  
+    47  errors=0; slow=0
+    48  for i in $(seq "$WATCH_REQUESTS"); do
+    49    read -r code time < <(curl -s -o /dev/null -w '%{http_code} %{time_total}\n' http://localhost:8090/)
+    50    ms=$(awk -v t="$time" 'BEGIN { printf "%d", t * 1000 }')
+    51    [ "$code" -ge 500 ] && errors=$((errors + 1)); [ "$ms" -gt "$MAX_LATENCY_MS" ] && slow=$((slow + 1)); sleep 0.1
+    52  done
+    53  log "нагляд: запитів $WATCH_REQUESTS, помилок 5xx $errors, повільніших за $MAX_LATENCY_MS мс $slow"
+    54  if [ "$errors" -gt 0 ] || [ "$slow" -gt $((WATCH_REQUESTS / 10)) ]; then
+    55    if [ -n "$OLD" ]; then switch_to "$OLD"; log "ВІДКОЧУВАННЯ: трафік повернуто на $OLD"; fi
+    56    docker stop "news-$NEW" >/dev/null; exit 1
+    57  fi
+    58  log "успіх: активний $NEW${OLD:+, попередній $OLD лишається запущеним для відкочування}"
+
+В.3 Прототип застосунку
+https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii/blob/main/Pract2/pzpi-23-6-verenych-heorhii-pract2/app/index.php
+
+     1  <?php
+     2  // Навчальний замінник застосунку Symfony: ті самі точки перевірки, що й у конвеєрі.
+     3  declare(strict_types=1);
+     4  $version = getenv('APP_VERSION') ?: 'dev';
+     5  $broken = getenv('APP_BROKEN') ?: '';          // health | runtime: штучні збої для перевірки відкочування
+     6  $cache = '/tmp/news-cache.json';
+     7  $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+     8  $json = function (int $code, array $body): void {
+     9      http_response_code($code);
+    10      header('Content-Type: application/json');
+    11      echo json_encode($body, JSON_UNESCAPED_UNICODE), "\n";
+    12  };
+    13  if ($path === '/health') {
+    14      $ok = $broken !== 'health';
+    15      $json($ok ? 200 : 503, ['status' => $ok ? 'ok' : 'fail', 'version' => $version, 'cache' => is_file($cache) ? 'warm' : 'cold']);
+    16  } elseif ($path === '/warmup') {
+    17      usleep(400000);                             // імітує вибірку стрічки з MySQL та Elasticsearch
+    18      file_put_contents($cache, json_encode(['news' => 20, 'built' => date('c')]));
+    19      $json(200, ['warmed' => true, 'version' => $version]);
+    20  } else {
+    21      if ($broken === 'runtime') {                // збій проявляється лише під трафіком, після п'яти запитів
+    22          file_put_contents('/tmp/hits', '.', FILE_APPEND);
+    23          if (filesize('/tmp/hits') > 5) { $json(500, ['error' => 'broken release', 'version' => $version]); return; }
+    24      }
+    25      $hit = is_file($cache);
+    26      if (!$hit) { usleep(400000); }
+    27      header('X-Cache: ' . ($hit ? 'HIT' : 'MISS'));
+    28      $json(200, ['page' => 'news', 'version' => $version, 'cache' => $hit ? 'HIT' : 'MISS']);
+    29  }
+
+В.4 Dockerfile прототипу
+https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii/blob/main/Pract2/pzpi-23-6-verenych-heorhii-pract2/app/Dockerfile
+
+    1  FROM php:8.4-cli-alpine
+    2  COPY index.php /app/index.php
+    3  USER www-data
+    4  EXPOSE 8000
+    5  CMD ["php", "-S", "0.0.0.0:8000", "/app/index.php"]
+
+В.5 Конфігурація Nginx
+https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii/blob/main/Pract2/pzpi-23-6-verenych-heorhii-pract2/nginx/default.conf
+
+    1  # Файл upstream.conf переписує deploy.sh: у ньому адреса активного кольору
+    2  include /etc/nginx/live/upstream.conf;
+    3  server {
+    4      listen 80;
+    5      location / {
+    6          proxy_pass http://news;
+    7          add_header X-Color $color always;
+    8      }
+    9  }
+
