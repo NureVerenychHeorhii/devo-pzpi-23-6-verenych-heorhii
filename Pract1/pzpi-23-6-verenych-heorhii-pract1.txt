@@ -184,7 +184,31 @@
 
 3.5 Pull request і рецензування
 
-[ПОСИЛАННЯ НА PULL REQUEST]
+Гілки надіслано на GitHub, для feature/add-logger відкрито pull request: https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii/pull/1
+
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git remote -v
+    origin	https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii.git (fetch)
+    origin	https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii.git (push)
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git push -u origin main
+    To https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii.git
+     * [new branch]      main -> main
+    branch 'main' set up to track 'origin/main'.
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git push -u origin feature/add-logger feature/config
+    To https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii.git
+     * [new branch]      feature/add-logger -> feature/add-logger
+     * [new branch]      feature/config -> feature/config
+    branch 'feature/add-logger' set up to track 'origin/feature/add-logger'.
+    branch 'feature/config' set up to track 'origin/feature/config'.
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git branch -a
+      feature/add-logger
+      feature/config
+    * main
+      remotes/origin/feature/add-logger
+      remotes/origin/feature/config
+      remotes/origin/main
+Рисунок 7 – Надсилання гілок на GitHub
+
+В описі вказано зміни та спосіб перевірки. Зміна складається з одного коміту у двох файлах, тому її легко переглянути повністю.
 [ЗНІМОК СХВАЛЕНОГО PULL REQUEST]
 
 4 ВІДПОВІДІ НА КОНТРОЛЬНІ ЗАПИТАННЯ
