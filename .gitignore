@@ -1,0 +1,11 @@
+# Службові файли системи та редакторів
+.DS_Store
+
+# Terraform: стан може містити секрети
+.terraform/
+terraform.tfstate*
+
+# Створюється під час роботи
+.known_hosts
+host_logs/
+live/
