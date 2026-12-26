@@ -1,0 +1,301 @@
+                  Харківський національний університет радіоелектроніки
+                               Факультет комп’ютерних наук
+                               Кафедра програмної інженерії
+
+                                           ЗВІТ
+                               до практичного завдання № 1
+                             з дисципліни «Технології DevOps»
+на тему: «Використання Git: Trunk-Based Development, розв’язання конфліктів злиття та рецензування коду»
+
+Виконав: ст. гр. ПЗПІ-23-6 Веренич Георгій
+Перевірив: ст. викладач кафедри ПІ Сокорчук Ігор Петрович
+
+                                       Харків 2026
+
+1 ІСТОРІЯ ЗМІН
+
+Таблиця 1 – Історія змін звіту
+    № | Дата | Версія звіту | Опис змін та виправлень
+    1 | 26.12.2026 | 0.1 | Створено репозиторій, гілки та конфлікт злиття
+    2 | 26.12.2026 | 0.2 | Розв’язано конфлікт, підготовлено pull request
+    3 | 26.12.2026 | 1.0 | Додано відповіді, висновки, слайди та програмний код
+
+2 ЗАВДАННЯ
+
+Створити публічний репозиторій GitHub, організувати роботу за моделлю Trunk-Based Development, штучно створити та розв’язати конфлікт злиття, оформити pull request і пройти рецензування коду одногрупником.
+
+3 ОПИС ВИКОНАНОЇ РОБОТИ
+
+3.1 Репозиторій і перші коміти
+
+Репозиторій: https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii
+Створено локальний репозиторій із гілкою main. Перший коміт містить index.html, README.md, LICENSE і .gitignore, другий додає config.json. Файли завдання лежать у каталозі Pract1.
+
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git init -b main ../..
+    Initialized empty Git repository in /Users/verenych74/клод/DevOps/devo-pzpi-23-6-verenych-heorhii/.git/
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git config user.name "Heorhii Verenych"
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git config user.email heorhii.verenych@nure.ua
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ cat > index.html <<'EOF'
+    <!DOCTYPE html>
+    <html lang="uk">
+    <head>
+      <meta charset="utf-8">
+      <title>Практичне завдання №1</title>
+    </head>
+    <body>
+      <h1>Практичне завдання №1: Git</h1>
+      <p>Веренич Георгій, ПЗПІ-23-6</p>
+    </body>
+    </html>
+    EOF
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git add index.html ../../README.md ../../LICENSE ../../.gitignore
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git commit -q -m "feat: add start page" -m "$COAUTHOR"
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ cat > config.json <<'EOF'
+    {
+      "name": "devops-pract1",
+      "version": "1.0.0",
+      "port": 8080,
+      "env": "development",
+      "logLevel": "info"
+    }
+    EOF
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git add config.json
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git commit -q -m "feat: add config" -m "$COAUTHOR"
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git log --oneline
+    3a04718 feat: add config
+    89fee7a feat: add start page
+Рисунок 1 – Створення репозиторію та перші коміти
+
+Повідомлення комітів відповідають правилам Conventional Commits. Другий параметр -m додає рядок Co-Authored-By, бо під час роботи використано ШІ-асистента Claude.
+
+3.2 Гілка feature/add-logger
+
+У короткій гілці додано logger.js. Він читає config.json і пише в консоль назву, версію та середовище. Повідомлення, рівень яких нижчий за logLevel, не виводяться. Повний текст файлу наведено в додатку В.
+
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git add logger.js index.html
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git commit -q -m "feat: add console logger" -m "$COAUTHOR"
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git show --stat --oneline HEAD
+    6ebd625 feat: add console logger
+     Pract1/pzpi-23-6-verenych-heorhii-pract1/index.html |  1 +
+     Pract1/pzpi-23-6-verenych-heorhii-pract1/logger.js  | 21 +++++++++++++++++++++
+     2 files changed, 22 insertions(+)
+Рисунок 2 – Коміт feat: add console logger
+
+Повідомлення в консолі браузера після відкриття сторінки:
+
+    2026-12-26T07:05:26.058Z [info] devops-pract1 1.0.0, env: production
+
+Рядок рівня debug із номером порту не з’явився, бо в конфігурації задано logLevel info.
+
+3.3 Створення конфлікту
+
+Від одного коміту зроблено дві зміни рядка 5 файлу config.json: у гілці feature/config значення env змінено на staging, а в main на production.
+
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git switch -q main
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git switch -c feature/config
+    Switched to a new branch 'feature/config'
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ sed -i '' '5s/development/staging/' config.json
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git commit -q -am "feat: use staging environment" -m "$COAUTHOR"
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git switch -q main
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ sed -i '' '5s/development/production/' config.json
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git commit -q -am "feat: use production environment" -m "$COAUTHOR"
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git diff main feature/config -- config.json
+    diff --git a/Pract1/pzpi-23-6-verenych-heorhii-pract1/config.json b/Pract1/pzpi-23-6-verenych-heorhii-pract1/config.json
+    index a0d68a9..52ec196 100644
+    --- a/Pract1/pzpi-23-6-verenych-heorhii-pract1/config.json
+    +++ b/Pract1/pzpi-23-6-verenych-heorhii-pract1/config.json
+    @@ -2,6 +2,6 @@
+       "name": "devops-pract1",
+       "version": "1.0.0",
+       "port": 8080,
+    -  "env": "production",
+    +  "env": "staging",
+       "logLevel": "info"
+     }
+Рисунок 3 – Різні значення того самого рядка у двох гілках
+
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git merge feature/config
+    Auto-merging Pract1/pzpi-23-6-verenych-heorhii-pract1/config.json
+    CONFLICT (content): Merge conflict in Pract1/pzpi-23-6-verenych-heorhii-pract1/config.json
+    Automatic merge failed; fix conflicts and then commit the result.
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git status --short
+    UU config.json
+    ?? ../../Lab1/
+    ?? ../../Lab2/
+    ?? ../../Lab3/
+    ?? ../../Lab4/
+    ?? ../../Pract2/
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ cat config.json
+    {
+      "name": "devops-pract1",
+      "version": "1.0.0",
+      "port": 8080,
+    <<<<<<< HEAD
+      "env": "production",
+    =======
+      "env": "staging",
+    >>>>>>> feature/config
+      "logLevel": "info"
+    }
+Рисунок 4 – Конфлікт злиття та маркери у файлі
+
+Стан UU означає, що файл змінено в обох гілках і він потребує ручного рішення. Між <<<<<<< HEAD і ======= записано варіант main, між ======= і >>>>>>> варіант feature/config.
+
+3.4 Розв’язання конфлікту
+
+Залишено значення production, бо з main випускають застосунок. Для staging правильніше задавати значення змінною середовища, а не окремою гілкою. Після видалення маркерів перевірено, що файл є коректним JSON.
+
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ sed -i '' -e '/^<<<<<<</d' -e '/^=======$/,/^>>>>>>>/d' config.json
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ cat config.json
+    {
+      "name": "devops-pract1",
+      "version": "1.0.0",
+      "port": 8080,
+      "env": "production",
+      "logLevel": "info"
+    }
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ python3 -m json.tool config.json >/dev/null && echo "JSON коректний"
+    JSON коректний
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git add config.json
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git commit -q -m "fix: resolve merge conflict in config" -m "$COAUTHOR"
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git status --short --branch
+    ## main
+    ?? ../../Lab1/
+    ?? ../../Lab2/
+    ?? ../../Lab3/
+    ?? ../../Lab4/
+    ?? ../../Pract2/
+Рисунок 5 – Розв’язання конфлікту та коміт злиття
+
+    verenych74@MBP-Georgij:pzpi-23-6-verenych-heorhii-pract1$ git log --graph --oneline --all
+    * 6ebd625 feat: add console logger
+    | *   39341f0 fix: resolve merge conflict in config
+    | |\  
+    | | * 8d89d3e feat: use staging environment
+    | |/  
+    |/|   
+    | * 47f9281 feat: use production environment
+    |/  
+    * 3a04718 feat: add config
+    * 89fee7a feat: add start page
+Рисунок 6 – Історія комітів git log --graph --oneline
+
+На графі видно коміт злиття 39341f0 із двома предками та гілку feature/add-logger, яка чекає на рецензування.
+
+3.5 Pull request і рецензування
+
+[ПОСИЛАННЯ НА PULL REQUEST]
+[ЗНІМОК СХВАЛЕНОГО PULL REQUEST]
+
+4 ВІДПОВІДІ НА КОНТРОЛЬНІ ЗАПИТАННЯ
+
+1. Чим Trunk-Based Development відрізняється від GitFlow?
+У TBD є одна постійна гілка main, а зміни вносять через короткі гілки, які зливають щодня або частіше. GitFlow має постійні гілки main і develop та окремі гілки для функцій, випусків і термінових виправлень. TBD краще поєднується з CI/CD, а GitFlow зручніший, коли випуски виходять за графіком або підтримується кілька версій.
+
+2. Що таке конфлікт злиття?
+Це ситуація, коли дві гілки по-різному змінили ті самі рядки або одна змінила файл, а інша його видалила. Git не може вибрати правильний варіант, тому зупиняє злиття та позначає спірні місця маркерами. Рішення приймає розробник.
+
+3. У чому різниця між git merge та git rebase?
+Команда merge з’єднує історії гілок і зазвичай створює коміт злиття, наявні коміти не змінюються. Команда rebase переносить коміти на вершину іншої гілки та створює їх заново з новими SHA, тому історія стає лінійною. Не варто виконувати rebase для гілки, якою вже користуються інші.
+
+4. Чому гілки мають бути короткоживучими?
+Що довше живе гілка, то більше вона відрізняється від main і то ймовірніші та складніші конфлікти. Малу зміну простіше перевірити рецензенту, швидше випустити та легше скасувати.
+
+5 ВИСНОВКИ
+
+Створено публічний репозиторій і відпрацьовано роботу з короткими гілками. Конфлікт у config.json виник через різні зміни одного рядка, його розв’язано вручну з перевіркою результату.
+Конфлікт є звичайною частиною спільної роботи. Його складність залежить від обсягу зміни: тут потрібно було порівняти один рядок, тоді як у довгій гілці таких місць могло б бути багато.
+
+6 ВИКОРИСТАНІ ДЖЕРЕЛА
+
+1. Chacon S., Straub B. Pro Git. 2nd ed. New York : Apress, 2014. URL: https://git-scm.com/book/en/v2 (дата звернення: 26.12.2026).
+2. Trunk Based Development. URL: https://trunkbaseddevelopment.com/ (дата звернення: 26.12.2026).
+3. Conventional Commits 1.0.0. URL: https://www.conventionalcommits.org/en/v1.0.0/ (дата звернення: 26.12.2026).
+4. About pull request reviews. GitHub Docs. URL: https://docs.github.com/en/pull-requests (дата звернення: 26.12.2026).
+
+ДОДАТОК А
+Відеозапис
+
+Відеозапис доповіді: [ПОСИЛАННЯ НА ВІДЕО]
+Хронологічний опис відеозапису:
+00:00 – тема та модель Trunk-Based Development
+01:20 – репозиторій і гілка з логером
+02:40 – створення та розв’язання конфлікту
+04:30 – pull request і рецензування
+05:40 – відповіді на запитання та висновки
+
+ДОДАТОК Б
+Слайди презентації
+
+    [зображення подано у звіті PDF]
+Рисунок Б.1 – Слайд 1
+
+    [зображення подано у звіті PDF]
+Рисунок Б.2 – Слайд 2
+
+    [зображення подано у звіті PDF]
+Рисунок Б.3 – Слайд 3
+
+    [зображення подано у звіті PDF]
+Рисунок Б.4 – Слайд 4
+
+    [зображення подано у звіті PDF]
+Рисунок Б.5 – Слайд 5
+
+    [зображення подано у звіті PDF]
+Рисунок Б.6 – Слайд 6
+
+ДОДАТОК В
+Програмний код
+
+GitHub репозиторій: https://github.com/NureVerenychHeorhii/devo-pzpi-23-6-verenych-heorhii/tree/main/Pract1/pzpi-23-6-verenych-heorhii-pract1
+
+В.1 Файл logger.js:
+
+    // Читає конфігурацію та пише в консоль, з якими параметрами відкрито сторінку
+    const LEVELS = ["debug", "info", "error"];
+    
+    function createLogger(minLevel) {
+      return (level, message) => {
+        if (LEVELS.indexOf(level) < LEVELS.indexOf(minLevel)) return;
+        console[level](`${new Date().toISOString()} [${level}] ${message}`);
+      };
+    }
+    
+    fetch("config.json")
+      .then((response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.json();
+      })
+      .then((config) => {
+        const log = createLogger(config.logLevel);
+        log("debug", `port: ${config.port}`);
+        log("info", `${config.name} ${config.version}, env: ${config.env}`);
+      })
+      .catch((error) => createLogger("error")("error", `config.json: ${error.message}`));
+
+В.2 Файл config.json:
+
+    {
+      "name": "devops-pract1",
+      "version": "1.0.0",
+      "port": 8080,
+      "env": "production",
+      "logLevel": "info"
+    }
+
+В.3 Файл index.html:
+
+    <!DOCTYPE html>
+    <html lang="uk">
+    <head>
+      <meta charset="utf-8">
+      <title>Практичне завдання №1</title>
+    </head>
+    <body>
+      <h1>Практичне завдання №1: Git</h1>
+      <p>Веренич Георгій, ПЗПІ-23-6</p>
+      <script src="logger.js"></script>
+    </body>
+    </html>
+
